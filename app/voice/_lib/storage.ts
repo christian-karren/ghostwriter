@@ -17,8 +17,7 @@ export function isTauriEnv(): boolean {
 type Backend = typeof tauriBackend;
 
 function pickBackend(): Backend {
-  if (isTauriEnv()) return tauriBackend;
-  return webBackend as unknown as Backend;
+  return isTauriEnv() ? tauriBackend : webBackend;
 }
 
 const backend = pickBackend();
