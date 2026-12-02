@@ -35,7 +35,7 @@ import {
   type LengthFeedback,
 } from "../_lib/styleGuard";
 import { useData } from "../_lib/DataProvider";
-import { formatRelativeTime } from "../_lib/profile";
+import { formatRelativeTime } from "../_lib/time";
 import type {
   GenerationFull,
   LastDraft,
