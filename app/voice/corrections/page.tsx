@@ -12,16 +12,14 @@ import {
   PageHeader,
   SecondaryButton,
 } from "../_components/ui";
-import {
-  consolidateDigest,
-  formatRelativeTime,
-} from "../_lib/corrections";
+import { consolidateDigest } from "../_lib/corrections";
 import {
   clearCorrections,
   deleteCorrection,
   saveCorrectionsDigest,
 } from "../_lib/storage";
 import { useData } from "../_lib/DataProvider";
+import { formatRelativeTime } from "../_lib/time";
 import type { Correction } from "../_lib/types";
 
 export default function CorrectionsPage() {

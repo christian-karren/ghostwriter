@@ -10,7 +10,8 @@ import {
 } from "../_lib/storage";
 import { useData } from "../_lib/DataProvider";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
-import { formatRelativeTime, isProfileStale } from "../_lib/profile";
+import { isProfileStale } from "../_lib/profile";
+import { formatRelativeTime } from "../_lib/time";
 import type { Sample } from "../_lib/types";
 import {
   Banner,
