@@ -2,11 +2,7 @@
 
 import * as tauriBackend from "./backends/tauri";
 import * as webBackend from "./backends/web";
-import type {
-  CorrectionsLog,
-  Sample,
-  SampleMeta,
-} from "./types";
+import type { Sample, SampleMeta } from "./types";
 
 export function isTauriEnv(): boolean {
   return (
@@ -21,12 +17,6 @@ function pickBackend(): Backend {
 }
 
 const backend = pickBackend();
-
-const EMPTY_CORRECTIONS: CorrectionsLog = {
-  corrections: [],
-  digest: "",
-  digestUpdatedAt: 0,
-};
 
 /* samples */
 
@@ -59,10 +49,6 @@ export const appendCorrection = backend.appendCorrection;
 export const deleteCorrection = backend.deleteCorrection;
 export const saveCorrectionsDigest = backend.saveCorrectionsDigest;
 export const clearCorrections = backend.clearCorrections;
-
-export function emptyCorrections(): CorrectionsLog {
-  return { ...EMPTY_CORRECTIONS };
-}
 
 /* history */
 
