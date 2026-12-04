@@ -197,18 +197,3 @@ function mergeOverlapping(violations: Violation[]): Violation[] {
   }
   return out;
 }
-
-export function summarizeViolations(violations: Violation[]): string {
-  if (violations.length === 0) return "";
-  const counts = new Map<string, number>();
-  for (const v of violations) {
-    counts.set(v.kind, (counts.get(v.kind) ?? 0) + 1);
-  }
-  const parts: string[] = [];
-  if (counts.get("em-dash")) parts.push(`${counts.get("em-dash")} em/en dash(es)`);
-  if (counts.get("colon")) parts.push(`${counts.get("colon")} colon(s)`);
-  if (counts.get("long-sentence")) parts.push(`${counts.get("long-sentence")} long sentence(s)`);
-  if (counts.get("contrastive")) parts.push(`${counts.get("contrastive")} contrastive pattern(s)`);
-  if (counts.get("pronoun-stack")) parts.push(`${counts.get("pronoun-stack")} pronoun-stacked passage(s)`);
-  return parts.join(", ");
-}
