@@ -29,12 +29,6 @@ export type Violation = {
   message: string;
 };
 
-export type GenerationResult = {
-  text: string;
-  violations: Violation[];
-  retried: boolean;
-};
-
 export type VoiceProfile = {
   profile: string;
   sampleIds: string[];
