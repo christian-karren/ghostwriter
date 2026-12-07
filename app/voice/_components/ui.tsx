@@ -10,10 +10,6 @@ export function Eyebrow({
   return <p className={`eyebrow ${className}`}>{children}</p>;
 }
 
-export function Accent({ children }: { children: ReactNode }) {
-  return <span className="italic font-serif">{children}</span>;
-}
-
 export function PageHeader({
   eyebrow,
   title,
