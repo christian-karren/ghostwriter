@@ -1,8 +1,8 @@
 import type { Violation } from "./types";
 
 export const MAX_SENTENCE_WORDS = 40;
-export const MAX_CONSECUTIVE_PRONOUN_OPENERS = 2;
-export const LENGTH_TOLERANCE = 0.1;
+const MAX_CONSECUTIVE_PRONOUN_OPENERS = 2;
+const LENGTH_TOLERANCE = 0.1;
 
 export type LengthTarget = { target: number; min: number; max: number };
 
@@ -19,7 +19,7 @@ export function parseTargetWordCount(request: string): LengthTarget | null {
   };
 }
 
-export function countWords(text: string): number {
+function countWords(text: string): number {
   return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
