@@ -50,7 +50,7 @@ Produce a clean, well-organized digest. Group related items. Resolve contradicti
 
 Output a single coherent passage of 200 to 500 words, written in second-person imperative ("Do X. Avoid Y."). Use short labeled sections if helpful. Output ONLY the digest. No preamble. No commentary.`;
 
-export async function extractLessons(opts: {
+async function extractLessons(opts: {
   apiKey: string;
   request: string;
   draft: string;
