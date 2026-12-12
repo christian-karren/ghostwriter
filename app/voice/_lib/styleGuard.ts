@@ -1,4 +1,5 @@
 import type { Violation } from "./types";
+import { countWords } from "./words";
 
 export const MAX_SENTENCE_WORDS = 40;
 const MAX_CONSECUTIVE_PRONOUN_OPENERS = 2;
@@ -17,10 +18,6 @@ export function parseTargetWordCount(request: string): LengthTarget | null {
     min: Math.floor(target * (1 - LENGTH_TOLERANCE)),
     max: Math.ceil(target * (1 + LENGTH_TOLERANCE)),
   };
-}
-
-function countWords(text: string): number {
-  return text.trim().split(/\s+/).filter(Boolean).length;
 }
 
 export type LengthFeedback = {

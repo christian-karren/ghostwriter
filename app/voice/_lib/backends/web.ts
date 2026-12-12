@@ -12,6 +12,7 @@ import type {
   Settings,
   VoiceProfile,
 } from "../types";
+import { countWords } from "../words";
 
 /*
  * Web storage backend. localStorage for small JSON state (settings, profile,
@@ -146,10 +147,6 @@ function extFromMime(mime: string | null | undefined, name: string): string {
   return "md";
 }
 
-function wordCount(text: string): number {
-  return text.trim().split(/\s+/).filter(Boolean).length;
-}
-
 /* === samples === */
 
 type StoredSample = {
@@ -207,7 +204,7 @@ export async function addSample(opts: {
       ? `samples/extracted/${slug}-${short}.txt`
       : null,
     contentHash: await sha256Hex(content),
-    wordCount: wordCount(content),
+    wordCount: countWords(content),
     ext,
     createdAt: now(),
     updatedAt: now(),
@@ -239,7 +236,7 @@ export async function updateSample(
     }
     nextContent = patch.text;
     nextMeta.contentHash = await sha256Hex(nextContent);
-    nextMeta.wordCount = wordCount(nextContent);
+    nextMeta.wordCount = countWords(nextContent);
   }
   nextMeta.updatedAt = now();
   await tx<IDBValidKey>(STORE_SAMPLES, "readwrite", (store) =>
