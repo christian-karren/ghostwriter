@@ -13,6 +13,7 @@ import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { isProfileStale } from "../_lib/profile";
 import { formatRelativeTime } from "../_lib/time";
 import type { Sample } from "../_lib/types";
+import { countWords } from "../_lib/words";
 import {
   Banner,
   Card,
@@ -244,9 +245,7 @@ export default function SamplesPage() {
     [samples],
   );
 
-  const previewWordCount = content.trim()
-    ? content.trim().split(/\s+/).filter(Boolean).length
-    : 0;
+  const previewWordCount = countWords(content);
 
   const profileStale =
     profile && samples.length > 0 && isProfileStale(profile, samples);
