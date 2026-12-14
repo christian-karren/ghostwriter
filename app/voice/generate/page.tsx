@@ -36,6 +36,7 @@ import {
 } from "../_lib/styleGuard";
 import { useData } from "../_lib/DataProvider";
 import { formatRelativeTime } from "../_lib/time";
+import { countWords } from "../_lib/words";
 import type {
   GenerationFull,
   LastDraft,
@@ -664,7 +665,7 @@ export default function GeneratePage() {
               <span className="text-[13px] text-muted">
                 Last draft ready ·{" "}
                 <span className="text-ink">
-                  {lastDraft.output.split(/\s+/).filter(Boolean).length} words
+                  {countWords(lastDraft.output)} words
                 </span>
                 {lastDraft.attemptsUsed > 1 && (
                   <span className="text-faint">
@@ -861,7 +862,7 @@ function OutputOverlay({
           ? 2
           : 1
         : 0;
-  const wordCount = text ? text.split(/\s+/).filter(Boolean).length : 0;
+  const wordCount = countWords(text);
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
