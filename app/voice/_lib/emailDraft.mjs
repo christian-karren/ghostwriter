@@ -27,9 +27,12 @@ function containsQuote(/** @type {string} */ request, /** @type {string} */ quot
   if (!literal) return false;
   // Check lexical boundaries across scripts without parsing identity intent.
   const boundaries = new Set([0, text.length]);
-  for (const { index, segment } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
-    boundaries.add(index);
-    boundaries.add(index + segment.length);
+  // Older runtimes retain conservative prose-edge checks, not an API crash.
+  if (typeof Intl.Segmenter === "function") {
+    for (const { index, segment } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
+      boundaries.add(index);
+      boundaries.add(index + segment.length);
+    }
   }
   let index = text.indexOf(literal);
   while (index !== -1) {

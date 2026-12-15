@@ -95,6 +95,20 @@ test("quoted Markdown recipients retain the supplied profile envelope", () => {
   }
 });
 
+test("missing word-segmentation API retains conservative literal validation", () => {
+  const segmenter = Intl.Segmenter;
+  Intl.Segmenter = undefined;
+  try {
+    const identity = inferEmailIdentity([], "self");
+    const response = email({ salutation: part("Dear"), recipient: part("Anne"), greetingPunctuation: "," });
+    assert.equal(renderStructuredEmail(JSON.stringify(response), identity, "Reply to _‘Anne’_. Use Dear."), "Dear Anne,\n\nTuesday works.");
+    for (const name of ["McAnne", "Anne-Marie"]) assert.throws(() => renderStructuredEmail(JSON.stringify(response), identity, `Reply to ${name}. Use Dear.`), /identity not supported/);
+    assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender: part("Gal") })), identity, "Sign as Gal·la."), /identity not supported/);
+  } finally {
+    Intl.Segmenter = segmenter;
+  }
+});
+
 test("unsupported names, attached-context quotes and invented profile values reject rather than rewrite", () => {
   const identity = inferEmailIdentity([{ kind: "sent", content: "Ready.\n\nBest,\nMorgan" }], "self");
   for (const sender of [part("Riley"), part("Riley", "profile"), part("Morgan Riley", "profile")]) {
