@@ -14,6 +14,7 @@ import type {
   VoiceProfile,
 } from "../types";
 import { countWords } from "../words";
+import { hasCurrentSources } from "../correctionMemory.mjs";
 
 /*
  * Web storage backend. localStorage for small JSON state (settings, profile,
@@ -334,6 +335,7 @@ type StoredCorrections = {
     markdown: string;
     sourceCorrectionIds: string[];
     generatedAt: number;
+    userEdited?: boolean;
   };
 };
 
@@ -350,9 +352,9 @@ export async function loadCorrections(): Promise<CorrectionsLog> {
   const store = loadCorrectionsLog();
   return {
     corrections: [...store.events].sort((a, b) => b.createdAt - a.createdAt),
-    digest: store.digest.markdown,
+    digest: store.digest.userEdited || hasCurrentSources(store.events, store.digest.sourceCorrectionIds) ? store.digest.markdown : "",
     digestUpdatedAt: store.digest.generatedAt,
-    digestUserEdited: false,
+    digestUserEdited: store.digest.userEdited ?? false,
   };
 }
 
@@ -373,12 +375,19 @@ export async function saveCorrectionsDigest(opts: {
   markdown: string;
   sourceCorrectionIds: string[];
   force?: boolean;
+  machine?: boolean;
 }): Promise<void> {
   const store = loadCorrectionsLog();
+  const userEdited = !!opts.force && !opts.machine;
+  if (store.digest.userEdited && !opts.force) throw new Error("General guidance was edited by hand.");
+  if (!userEdited && !hasCurrentSources(store.events, opts.sourceCorrectionIds)) {
+    throw new Error("The corrections changed before the guidance could be saved.");
+  }
   store.digest = {
     markdown: opts.markdown,
     sourceCorrectionIds: opts.sourceCorrectionIds,
     generatedAt: now(),
+    userEdited,
   };
   lsSet(LS_CORRECTIONS, store);
 }

@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
 
 use crate::atomic::{write_atomic, write_atomic_string};
+use crate::corrections;
 use crate::error::{AppError, AppResult};
 use crate::hash::sha256_hex;
 use crate::paths::DataRoot;
@@ -59,6 +60,8 @@ pub struct WriteDigestInput {
     pub meta: CorrectionsDigestMeta,
     #[serde(default)]
     pub force: bool,
+    #[serde(default)]
+    pub user_edited: bool,
 }
 
 fn now_ms() -> i64 { chrono::Utc::now().timestamp_millis() }
@@ -167,11 +170,17 @@ pub async fn write_digest(root: &DataRoot, input: WriteDigestInput) -> AppResult
     if current.user_edited && !input.force {
         return Err(AppError::UserEdited("voice/corrections.md".into()));
     }
+    if !input.user_edited && !input.meta.source_correction_ids.is_empty() {
+        let corrections = corrections::list(root).await?;
+        if !input.meta.source_correction_ids.iter().all(|id| corrections.iter().any(|c| &c.id == id)) {
+            return Err(AppError::Invalid("The corrections changed before the guidance could be saved.".into()));
+        }
+    }
     if current.exists {
         snapshot_backup(root, &root.voice_corrections_md(), "corrections").await?;
     }
     let mut meta = input.meta;
-    meta.last_machine_hash = Some(sha256_hex(input.markdown.as_bytes()));
+    meta.last_machine_hash = (!input.user_edited).then(|| sha256_hex(input.markdown.as_bytes()));
     if meta.generated_at.is_none() {
         meta.generated_at = Some(now_ms());
     }

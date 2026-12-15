@@ -1,6 +1,7 @@
 "use client";
 
 import { invoke } from "@tauri-apps/api/core";
+import { hasCurrentSources } from "../correctionMemory.mjs";
 
 import type {
   ArchiveGenerationInput,
@@ -171,7 +172,7 @@ export async function loadCorrections(): Promise<CorrectionsLog> {
   ]);
   return {
     corrections: list,
-    digest: digest.exists ? digest.markdown : "",
+    digest: digest.exists && (digest.userEdited || hasCurrentSources(list, digest.meta.sourceCorrectionIds)) ? digest.markdown : "",
     digestUpdatedAt: digest.meta.generatedAt ?? 0,
     digestUserEdited: digest.userEdited,
   };
@@ -189,12 +190,14 @@ export async function saveCorrectionsDigest(opts: {
   markdown: string;
   sourceCorrectionIds: string[];
   force?: boolean;
+  machine?: boolean;
 }): Promise<void> {
   await invoke("write_corrections_digest", {
     input: {
       markdown: opts.markdown,
       meta: { sourceCorrectionIds: opts.sourceCorrectionIds },
       force: opts.force ?? false,
+      userEdited: !!opts.force && !opts.machine,
     },
   });
 }
@@ -206,6 +209,7 @@ export async function clearCorrections(): Promise<void> {
     markdown: "",
     sourceCorrectionIds: [],
     force: true,
+    machine: true,
   });
 }
 

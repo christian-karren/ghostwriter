@@ -1,6 +1,7 @@
 import type { CanvasSelection, ChatTurn, Sample, Violation, VoiceId, WritingFormat } from "./types";
 import { hydrateSamples, loadCorrections, loadProfile, loadSamples, loadSettings } from "./storage";
 import { readScopedProfile } from "./profile";
+import { draftingGuidance } from "./correctionMemory.mjs";
 import { MAX_SENTENCE_WORDS, setStyleEvidence, type LengthFeedback } from "./styleGuard";
 import { voiceExamples } from "./voicePipeline.mjs";
 import { sampleFormat, scopedSystemPrompt } from "./scopedVoice.mjs";
@@ -152,16 +153,14 @@ export async function prepareDraftRequest(opts: {
   const scoped = overlapsTraining ? undefined : readScopedProfile(voiceId, samples);
   const examples = samples.filter((s) => sampleFormat(s) === format && !overlaps(s.content));
   if (!heldOut) setStyleEvidence(voiceId, format, [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))]);
-  const lessons = corrections.corrections
-    .filter((c) => (c.voiceId ?? "self") === voiceId && c.format === format && !overlaps(c.rewrite) && !overlaps(c.draft))
-    .slice(0, 25).flatMap((c) => c.lessons);
+  const { guidance, lessons } = draftingGuidance(corrections, { voiceId, format, heldOut });
   const systemPrompt = scopedSystemPrompt({
     format, query: [request, selection?.instruction, context?.slice(0, 2000)].join(" "),
     samples: examples,
     core: overlapsTraining || (profile?.profile && overlaps(profile.profile)) ? undefined :
       profile?.userEdited ? profile.profile : scoped?.core ?? profile?.profile,
     formatProfile: scoped?.formats[format]?.text,
-    lessons, selection: Boolean(selection),
+    lessons, generalGuidance: guidance, selection: Boolean(selection),
   });
   const userPrompt = [
     buildUserPrompt(request, context ?? ""),

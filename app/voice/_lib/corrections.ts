@@ -144,6 +144,7 @@ export const recordCorrection: (opts: RecordCorrectionOptions) =>
       markdown: digest,
       sourceCorrectionIds: unscoped.map((c) => c.id),
       force: forceDigestOverwrite,
+      machine: true,
     });
   },
 });

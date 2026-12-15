@@ -40,13 +40,13 @@ export default function CorrectionsPage() {
     }
     setStatus({ state: "rebuilding" });
     try {
-      const digest = await consolidateDigest({
-        corrections: log.corrections,
-      });
+      const corrections = log.corrections.filter((c) => !c.format && (c.voiceId ?? "self") === "self");
+      const digest = await consolidateDigest({ corrections });
       await saveCorrectionsDigest({
         markdown: digest,
-        sourceCorrectionIds: log.corrections.map((c) => c.id),
+        sourceCorrectionIds: corrections.map((c) => c.id),
         force: log.digestUserEdited ?? false,
+        machine: true,
       });
       await refreshCorrections();
       setStatus({ state: "idle" });
