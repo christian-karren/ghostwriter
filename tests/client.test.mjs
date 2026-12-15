@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { generateText } from "../app/voice/_lib/openai.ts";
+import { inferEmailIdentity } from "../app/voice/_lib/emailIdentity.mjs";
 
 const input = { systemPrompt: "System", userPrompt: "Draft", maxOutputTokens: 512 };
 const result = { text: "A draft", finishReason: "stop", model: "gpt-4.1-mini" };
@@ -62,4 +63,20 @@ test("multi-turn draft input is passed through desktop IPC unchanged", async (t)
   };
   assert.deepEqual(await generateText(request), result);
   assert.deepEqual(invoke.mock.calls[0].arguments, ["generate_text", { input: request, operation: "draft", deviceId: null }, undefined]);
+});
+
+test("native draft output uses selected-source identity without sending client-only metadata over IPC", async (t) => {
+  const invoke = t.mock.fn(async () => ({ ...result, text: "Hi Taylor,\n\nTuesday works.\n\nBest,\n[Your Name]" }));
+  globalThis.isTauri = true;
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } };
+  t.after(() => { delete globalThis.window; delete globalThis.isTauri; });
+  const emailIdentity = inferEmailIdentity([
+    { format: "email", content: "Hey Alex!\n\nI have the notes.\n\nRiley" },
+    { format: "email", content: "Hey Quinn!\n\nTomorrow works.\n\nRiley" },
+  ], "self");
+  const request = { systemPrompt: "Use the selected voice.", messages: [{ role: "user", content: "Confirm Tuesday to Taylor." }] };
+  const draft = await generateText({ ...request, draftOutput: { emailIdentity } });
+  assert.equal(draft.text, "Hey Taylor!\n\nTuesday works.\n\nRiley");
+  assert.deepEqual(invoke.mock.calls[0].arguments[1].input, request);
+  assert.equal(invoke.mock.callCount(), 1);
 });
