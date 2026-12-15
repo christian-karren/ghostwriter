@@ -130,7 +130,7 @@ type ScopedDraftRequest = {
   temperature: number;
   maxOutputTokens: number;
   styleRates: ReturnType<typeof voicePatternRates>;
-  draftOutput: { emailIdentity?: ReturnType<typeof inferEmailIdentity> };
+  draftOutput: { format: WritingFormat; emailIdentity?: ReturnType<typeof inferEmailIdentity> };
 };
 
 export async function buildDraftRequest(opts: {
@@ -184,7 +184,7 @@ export async function prepareDraftRequest(opts: {
   ].filter(Boolean).join("\n\n");
   return {
     systemPrompt: [systemPrompt, NO_PLACEHOLDERS, emailIdentity && emailIdentityInstruction(emailIdentity)].filter(Boolean).join("\n\n"),
-    draftOutput: { emailIdentity },
+    draftOutput: { format, emailIdentity },
     styleRates,
     messages: [...boundedDraftHistory(history), { role: "user", content: userPrompt }],
     temperature: settings.temperature,

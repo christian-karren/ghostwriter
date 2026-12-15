@@ -93,3 +93,11 @@ test("validates standalone named greetings with titles or no final comma without
     assert.equal(applyEmailIdentity(opening + "\n\nTuesday works.", identity, "Reply to " + recipient), opening + "\n\nTuesday works.");
   }
 });
+
+test("email fences and inline formatting cannot conceal unfilled fields", () => {
+  for (const text of ["```text\nContact [Your Name].\n```", "```\nContact [Your Name].\n```", "`[Company]`", "~~~js\nContact [Your Name].\n~~~"]) {
+    assert.equal(hasDraftPlaceholder(text, false), true, text);
+  }
+  assert.equal(hasDraftPlaceholder("```text\nContact [Your Name].\n```", true), true);
+  assert.equal(hasDraftPlaceholder("`const [name] = args`", false), false);
+});

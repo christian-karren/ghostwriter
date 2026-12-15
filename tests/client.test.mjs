@@ -75,7 +75,7 @@ test("native draft output uses selected-source identity without sending client-o
     { format: "email", content: "Hey Quinn!\n\nTomorrow works.\n\nRiley" },
   ], "self");
   const request = { systemPrompt: "Use the selected voice.", messages: [{ role: "user", content: "Confirm Tuesday to Taylor." }] };
-  const draft = await generateText({ ...request, draftOutput: { emailIdentity } });
+  const draft = await generateText({ ...request, draftOutput: { format: "email", emailIdentity } });
   assert.equal(draft.text, "Hey Taylor!\n\nTuesday works.\n\nRiley");
   assert.deepEqual(invoke.mock.calls[0].arguments[1].input, request);
   assert.equal(invoke.mock.callCount(), 1);
@@ -92,4 +92,17 @@ test("unresolved body placeholders reject the draft without a retry", async (t) 
     draftOutput: { emailIdentity: { greeting: undefined, signature: "Riley" } },
   }), { message: "Draft contained placeholders. Your current draft is unchanged; try again with more detail." });
   assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("draft output validates prose inside fences while preserving blog code", async (t) => {
+  let text = "```text\nContact [Your Name].\n```";
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ ...result, text }));
+  for (const format of ["email", "tweet", "blog"]) {
+    await assert.rejects(generateText({ systemPrompt: "System", userPrompt: "Write it", draftOutput: { format } }), /Draft contained placeholders/);
+  }
+  text = "```\nContact [Your Name].\n```";
+  await assert.rejects(generateText({ systemPrompt: "System", userPrompt: "Write it", draftOutput: { format: "email" } }), /Draft contained placeholders/);
+  text = "```js\nconst [name] = args;\n```";
+  assert.equal((await generateText({ systemPrompt: "System", userPrompt: "Write it", draftOutput: { format: "blog" } })).text, text);
+  assert.equal(fetch.mock.callCount(), 5);
 });

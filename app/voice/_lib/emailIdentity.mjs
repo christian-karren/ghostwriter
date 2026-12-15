@@ -21,20 +21,24 @@ function placeholderLabel([, square, angle, template, brace]) {
   return (square ?? angle ?? template ?? brace).replace(/[_-]/g, " ").trim();
 }
 
-/** @param {string} text */
-export function hasDraftPlaceholder(text) {
+/** @param {string} text @param {boolean} [allowCode] */
+export function hasDraftPlaceholder(text, allowCode = true) {
   let fence = "";
-  const prose = text.split(/\r?\n/).map((line) => {
+  let codeFence = false;
+  const prose = (allowCode ? text.split(/\r?\n/).map((line) => {
     if (fence) {
       const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
-      if (closing?.startsWith(fence)) fence = "";
+      if (closing?.startsWith(fence)) { fence = ""; return ""; }
+      return codeFence ? "" : line;
+    }
+    const opening = /^ {0,3}(`{3,}|~{3,})(.*)$/.exec(line);
+    if (opening) {
+      fence = opening[1];
+      codeFence = !/^(?:text|txt|plain(?:text)?|e?mail|markdown|md)$/i.test(opening[2].trim());
       return "";
     }
-    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
-    if (opening) { fence = opening; return ""; }
     return line;
-  }).join("\n")
-    .replace(/(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/g, "")
+  }).join("\n").replace(/(?<!`)(`+)(?!`)([\s\S]*?)(?<!`)\1(?!`)/g, "") : text)
     .replace(/\b(?:const|let|var)[ \t]+\[[^\]\n]+\](?=[ \t]*=)/g, "");
   return [...prose.matchAll(PLACEHOLDER)].some((match) =>
     match[3] || SLOT.test(placeholderLabel(match)) || /^(?:insert|enter|fill in|add)\s+\S/i.test(placeholderLabel(match)));

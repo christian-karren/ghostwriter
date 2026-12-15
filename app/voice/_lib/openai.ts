@@ -17,7 +17,7 @@ type TransportOptions = {
 
 type GenerateOptions = TransportOptions & {
   styleRates?: ReturnType<typeof voicePatternRates>;
-  draftOutput?: { emailIdentity?: ReturnType<typeof inferEmailIdentity> };
+  draftOutput?: { format?: "email" | "tweet" | "blog"; emailIdentity?: ReturnType<typeof inferEmailIdentity> };
 };
 
 export type GenerateResult = {
@@ -44,7 +44,7 @@ export async function generateText({ styleRates, draftOutput, ...request }: Gene
     const result = await sendOnce(input);
     if (!draftOutput) return result;
     const text = draftOutput.emailIdentity ? applyEmailIdentity(result.text, draftOutput.emailIdentity, userInput) : result.text;
-    if (hasDraftPlaceholder(text)) throw new Error("Draft contained placeholders. Your current draft is unchanged; try again with more detail.");
+    if (hasDraftPlaceholder(text, draftOutput.format === "blog")) throw new Error("Draft contained placeholders. Your current draft is unchanged; try again with more detail.");
     return { ...result, text };
   };
   return styleRates && request.messages
