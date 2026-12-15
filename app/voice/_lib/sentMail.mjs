@@ -108,7 +108,8 @@ export async function parseSentMail(source, addresses, { limit = 30, existing } 
     const content = stripSentBody(email.text || htmlText(email.html || ""), fromMbox);
     if (!content || seen.has(content)) continue;
     seen.add(content);
-    result.push({ name: email.subject?.trim() || "Sent message", content });
+    const sourceDate = Date.parse(email.date ?? "");
+    result.push({ name: email.subject?.trim() || "Sent message", content, ...(Number.isFinite(sourceDate) ? { sourceDate } : {}) });
     if (result.length >= limit) break;
   }
   return result;

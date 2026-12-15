@@ -12,6 +12,8 @@ pub struct ProfileMeta {
     pub model: Option<String>,
     pub generated_at: Option<i64>,
     pub source_sample_ids: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_sample_fingerprint: Option<String>,
     pub last_machine_hash: Option<String>,
 }
 

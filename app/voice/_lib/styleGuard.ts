@@ -74,8 +74,28 @@ export function scrubForFormat(text: string, format: WritingFormat): string {
   return format === "blog" ? text : scrubMarkdown(text);
 }
 
-export function findViolations(text: string, scope?: { format?: WritingFormat; voiceId?: VoiceId }): Violation[] {
-  if (scope?.format || scope?.voiceId) return [];
+const voiceEvidence = new Map<string, string[]>();
+
+export function setStyleEvidence(voiceId: VoiceId, format: WritingFormat, examples: string[]) {
+  voiceEvidence.set(JSON.stringify([voiceId, format]), examples);
+}
+
+export function findViolations(text: string, scope?: { format?: WritingFormat; voiceId?: VoiceId; examples?: string[] }): Violation[] {
+  if (scope?.format || scope?.voiceId || scope?.examples) {
+    const examples = scope.examples ?? voiceEvidence.get(JSON.stringify([scope.voiceId ?? "self", scope.format])) ?? [];
+    if (examples.length < 3) return [];
+    const normalize = (value: string) => value.toLowerCase().replace(/[’]/g, "'").replace(/\s+/g, " ");
+    const evidence = examples.flatMap((example) => findViolations(example).map((violation) => ({
+      kind: violation.kind,
+      phrase: normalize(example.slice(violation.start, violation.end)),
+    })));
+    const inspect = scope.format === "blog"
+      ? text.replace(/https?:\/\/[^\s)]+/g, (url) => " ".repeat(url.length))
+      : text;
+    return findViolations(inspect).filter((violation) =>
+      !evidence.some(({ kind, phrase }) => kind === violation.kind &&
+        (kind !== "ai-phrase" || phrase === normalize(inspect.slice(violation.start, violation.end)))));
+  }
   const violations: Violation[] = findSlop(text);
   for (const match of text.matchAll(/–/g)) {
     const start = match.index ?? 0;

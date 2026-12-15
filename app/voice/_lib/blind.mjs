@@ -1,5 +1,5 @@
 /** @typedef {"A" | "B" | "unsure"} Choice */
-/** @typedef {{ timestamp: number, choice: Choice, real: "A" | "B" }} BlindResult */
+/** @typedef {{ timestamp: number, choice: Choice, real: "A" | "B", voiceId?: string, format?: string }} BlindResult */
 
 /** @param {string} real @param {string} draft @param {boolean} firstIsReal */
 export function arrangeReplies(real, draft, firstIsReal) {

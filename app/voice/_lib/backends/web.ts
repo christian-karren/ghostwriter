@@ -179,6 +179,7 @@ export async function addSample(opts: {
   kind: SampleKind;
   voiceId?: SampleMeta["voiceId"];
   format?: SampleMeta["format"];
+  sourceDate?: number;
   bytes: Uint8Array;
   mimeType?: string | null;
   extractedText?: string | null;
@@ -203,6 +204,7 @@ export async function addSample(opts: {
     kind: opts.kind,
     voiceId: opts.voiceId,
     format: opts.format,
+    sourceDate: opts.sourceDate,
     rawPath: `samples/raw/${slug}-${short}.${ext}`,
     extractedPath: opts.extractedText
       ? `samples/extracted/${slug}-${short}.txt`
@@ -221,7 +223,7 @@ export async function addSample(opts: {
 
 export async function updateSample(
   id: string,
-  patch: { name?: string; text?: string },
+  patch: { name?: string; text?: string; format?: SampleMeta["format"] },
 ): Promise<SampleMeta> {
   const existing = await tx<StoredSample | undefined>(
     STORE_SAMPLES,
@@ -232,6 +234,7 @@ export async function updateSample(
   const nextMeta: SampleMeta = { ...existing.meta };
   let nextContent = existing.content;
   if (typeof patch.name === "string") nextMeta.name = patch.name;
+  if (patch.format) nextMeta.format = patch.format;
   if (typeof patch.text === "string") {
     if (existing.meta.extractedPath) {
       throw new Error(
@@ -288,6 +291,7 @@ type StoredProfile = {
     model: string | null;
     generatedAt: number | null;
     sourceSampleIds: string[];
+    sourceSampleFingerprint?: string;
     lastMachineHash: string | null;
   };
 };
@@ -298,6 +302,7 @@ export async function loadProfile(): Promise<VoiceProfile | null> {
   return {
     profile: stored.markdown,
     sampleIds: stored.meta.sourceSampleIds ?? [],
+    sampleFingerprint: stored.meta.sourceSampleFingerprint,
     generatedAt: stored.meta.generatedAt ?? 0,
     model: stored.meta.model ?? "",
     userEdited: false,
@@ -311,6 +316,7 @@ export async function saveProfile(p: VoiceProfile): Promise<void> {
       model: p.model || null,
       generatedAt: p.generatedAt || now(),
       sourceSampleIds: p.sampleIds,
+      sourceSampleFingerprint: p.sampleFingerprint,
       lastMachineHash: await sha256Hex(p.profile),
     },
   });

@@ -18,6 +18,8 @@ pub struct SampleMeta {
     pub voice_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_date: Option<i64>,
     pub raw_path: String,
     pub extracted_path: Option<String>,
     pub content_hash: String,
@@ -34,6 +36,7 @@ pub struct AddSampleInput {
     pub kind: String,
     pub voice_id: Option<String>,
     pub format: Option<String>,
+    pub source_date: Option<i64>,
     pub bytes: Vec<u8>,
     pub mime_type: Option<String>,
     pub extracted_text: Option<String>,
@@ -44,6 +47,7 @@ pub struct AddSampleInput {
 pub struct UpdateSampleInput {
     pub name: Option<String>,
     pub text: Option<String>,
+    pub format: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -199,6 +203,7 @@ pub async fn add(root: &DataRoot, input: AddSampleInput) -> AppResult<SampleMeta
         kind: input.kind,
         voice_id: input.voice_id,
         format: input.format,
+        source_date: input.source_date,
         raw_path: raw_rel,
         extracted_path: extracted_rel,
         content_hash,
@@ -258,6 +263,9 @@ pub async fn update(root: &DataRoot, id: &str, input: UpdateSampleInput) -> AppR
 
     if let Some(n) = input.name {
         meta.name = n;
+    }
+    if let Some(format) = input.format {
+        meta.format = Some(format);
     }
     meta.updated_at = now_ms();
 
