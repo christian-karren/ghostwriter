@@ -45,20 +45,23 @@ test("a folded leading From header still routes through raw-mail sender filterin
 });
 
 test("URL article extraction includes nested quote and list prose exactly once", () => {
-  const block = (textContent, parent) => ({
-    textContent,
+  const block = (tag, textContent, parent) => ({
+    nodeType: 1, textContent, childNodes: [{ nodeType: 3, textContent }],
+    matches: (selector) => selector.split(", ").includes(tag),
     parentElement: { closest: (selector) => selector === "li, blockquote" ? parent : null },
   });
-  const quote = block("The customer said yes.");
-  const list = block("First item.");
+  const quote = block("blockquote", "The customer said yes.Then she called back.");
+  quote.childNodes = [block("p", "The customer said yes.", quote), block("p", "Then she called back.", quote)];
+  const list = block("li", "First item.More detail.");
+  list.childNodes = [block("p", "First item.", list), block("p", "More detail.", list)];
   const outside = {};
-  const blocks = [block("Intro.", outside), quote, block(quote.textContent, quote), list,
-    block(list.textContent, list), block("Conclusion.")];
+  const blocks = [block("p", "Intro.", outside), quote, ...quote.childNodes, list,
+    ...list.childNodes, block("p", "Conclusion.")];
   const article = {
     querySelectorAll: () => blocks,
     contains: (node) => blocks.includes(node),
   };
-  assert.equal(articleContent(article), "Intro.\n\nThe customer said yes.\n\nFirst item.\n\nConclusion.");
+  assert.equal(articleContent(article), "Intro.\n\nThe customer said yes.\n\nThen she called back.\n\nFirst item.\n\nMore detail.\n\nConclusion.");
 });
 
 test("Markdown quoting an author does not get treated as email", () => {

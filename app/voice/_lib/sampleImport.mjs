@@ -1,12 +1,24 @@
 import { isReplyAttribution, stripSentBody } from "./sentMail.mjs";
 
+const ARTICLE_BLOCK = "p, h2, h3, li, blockquote";
+
+/** @param {Node} node */
+function articleBlockText(node) {
+  if (node.nodeType !== 1) return node.textContent ?? "";
+  const element = /** @type {Element} */ (node);
+  const text = Array.from(element.childNodes, articleBlockText).join("");
+  return element.matches(ARTICLE_BLOCK) ? `\n\n${text.trim()}\n\n` : text;
+}
+
 /** @param {Element} article */
 export function articleContent(article) {
-  const blocks = [...article.querySelectorAll("p, h2, h3, li, blockquote")];
+  const blocks = [...article.querySelectorAll(ARTICLE_BLOCK)];
   return blocks.filter((node) => {
     const container = node.parentElement?.closest("li, blockquote");
     return !container || !article.contains(container);
-  }).map((node) => node.textContent?.trim()).filter(Boolean).join("\n\n");
+  }).map((node) => node.matches("li, blockquote")
+    ? articleBlockText(node).replace(/\n(?:[ \t]*\n){2,}/g, "\n\n").trim()
+    : node.textContent?.trim()).filter(Boolean).join("\n\n");
 }
 
 /** @param {string} name */
