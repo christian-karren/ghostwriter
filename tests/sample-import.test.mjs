@@ -58,6 +58,16 @@ test("recognizes dated reply attributions without a year", () => {
   }
 });
 
+test("mail headers inside fenced Markdown examples do not make the article an email", () => {
+  for (const fence of ["```", "~~~~"]) {
+    const article = `Here is an example:\n\n${fence}text\nFrom: Pat\nSent: Thursday\nTo: Me\nSubject: Code\n${fence}\n\nEnd of article.`;
+    assert.equal(detectFormat(article), "blog");
+    assert.equal(sampleImportContent(article, detectFormat(article)), article);
+    assert.equal(detectFormat(`Hi Pat,\n\n${article}`), "email");
+    assert.equal(detectFormat(`${article}\n\nOn Dec 1, Pat wrote:\n> Old email`), "email");
+  }
+});
+
 test("reimport compares cleaned email bodies against old samples with quotes and signatures", () => {
   const content = "Friday works.\n\n> Is Friday okay?\n\n-- \nPat";
   const incoming = sampleImportContent(content, "email");

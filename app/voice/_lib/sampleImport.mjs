@@ -10,11 +10,25 @@ export function authorSlug(name) {
 /** @param {string} text */
 export function detectFormat(text) {
   const trimmed = text.trim();
-  if (/^#{1,6}\s/m.test(trimmed)) return "blog";
-  if (/^(?:hi|hey|hello|dear)\b[^\n]*[,!:][ \t]*\r?\n/i.test(trimmed) ||
-    /^(?:From|To|Subject):\s|^(?:Sent from my\b|Get Outlook for\b)/im.test(trimmed) ||
-    trimmed.split(/\r?\n/).some(isReplyAttribution)) return "email";
-  if (/^\s*```/m.test(trimmed)) return "blog";
+  let fence = "";
+  let hasFence = false;
+  const prose = trimmed.split(/\r?\n/).map((line) => {
+    if (fence) {
+      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+      if (closing?.startsWith(fence)) fence = "";
+      return "";
+    }
+    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (!opening) return line;
+    fence = opening;
+    hasFence = true;
+    return "";
+  }).join("\n").trimStart();
+  if (/^#{1,6}\s/m.test(prose)) return "blog";
+  if (/^(?:hi|hey|hello|dear)\b[^\n]*[,!:][ \t]*\n/i.test(prose) ||
+    /^(?:From|To|Subject):\s|^(?:Sent from my\b|Get Outlook for\b)/im.test(prose) ||
+    prose.split("\n").some(isReplyAttribution)) return "email";
+  if (hasFence) return "blog";
   if (!/\n\s*\n|^\s*>/m.test(trimmed) && Array.from(trimmed).length <= 280) return "tweet";
   return "blog";
 }
