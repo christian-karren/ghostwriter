@@ -196,7 +196,7 @@ export default function WritingStudio() {
         <p className="studio-revision-instruction">{draft.suggestion.instruction}</p><div className="studio-revision-text">{draft.suggestion.text}</div>
         {draft.canvas !== draft.suggestion.base && <p className="studio-error">You’ve edited since this request. Discard and ask again to preserve your latest text.</p>}
         <div className="studio-revision-actions"><button className="studio-button studio-button-primary" disabled={draft.canvas !== draft.suggestion.base} onClick={() => {
-          try { edit(draft.id, acceptSuggestion); setSelection(null); setFeedback("Revision applied. Your earlier manual edits are kept for learning."); }
+          try { edit(draft.id, acceptSuggestion); setSelection(null); setFeedback("Revision applied."); }
           catch (error) { setError(error instanceof Error ? error.message : String(error)); }
         }}>Apply revision</button><button className="studio-button" onClick={() => edit(draft.id, (d) => ({ ...d, suggestion: undefined }))}>Keep my draft</button></div>
       </div>}
