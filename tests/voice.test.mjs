@@ -36,6 +36,15 @@ test("decodes MIME, drops HTML quote and signature markers, and strips pasted Ou
   assert.equal(stripSentBody("nice\n\nSent from my iPhone"), "nice");
 });
 
+test("preserves raw non-UTF-8 MIME bytes in EML and MBOX imports", async () => {
+  const headers = "From: me@example.com\r\nContent-Type: text/plain; charset=iso-8859-1\r\n\r\n";
+  const bytes = (prefix) => Uint8Array.from([...new TextEncoder().encode(prefix + headers + "caf"), 0xe9]);
+  for (const prefix of ["", "From me@example.com Sat Jan  1 12:00:00 2025\r\n"]) {
+    const [result] = await parseSentMail(bytes(prefix), senderAddresses("me@example.com"));
+    assert.equal(result.content, "café");
+  }
+});
+
 test("flags phrase spans, em dashes and stock triplets without partial-word matches", () => {
   assert.deepEqual(
     flaggedPhrases("I hope this finds you well. Please don’t hesitate to delve into it — clear, concise, and actionable. Let's circle back."),

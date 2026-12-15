@@ -46,25 +46,27 @@ export function senderAddresses(value) {
   return new Set(value.toLowerCase().split(/[;,\s]+/).filter((address) => /^[^@<>\s]+@[^@<>\s]+\.[^@<>\s]+$/.test(address)));
 }
 
-/** @param {string} source */
-function* messages(source) {
+/** @param {string | Uint8Array} input */
+function* messages(input) {
+  const bytes = typeof input === "string" ? null : input;
+  const source = typeof input === "string" ? input : new TextDecoder("iso-8859-1").decode(input);
   let start = 0;
   for (const match of source.matchAll(MBOX_SEPARATOR)) {
-    if (match.index > start) yield source.slice(start, match.index);
+    if (match.index > start) yield bytes?.subarray(start, match.index) ?? source.slice(start, match.index);
     start = match.index + match[0].length;
     if (source[start] === "\n") start++;
   }
-  if (start < source.length) yield source.slice(start);
+  if (start < source.length) yield bytes?.subarray(start) ?? source.slice(start);
 }
 
-/** @param {string} source @param {Set<string>} addresses @param {number} [limit] */
+/** @param {string | Uint8Array} source @param {Set<string>} addresses @param {number} [limit] */
 export async function parseSentMail(source, addresses, limit = 30) {
   if (!addresses.size) throw new Error("Enter your sending email address to import only your messages.");
-  const normalized = source.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
+  const normalized = typeof source === "string" ? source.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "") : source;
   const result = [];
   const seen = new Set();
   for (const raw of messages(normalized)) {
-    const email = await PostalMime.parse(raw.replace(/^>(?=>*From )/gm, ""));
+    const email = await PostalMime.parse(typeof raw === "string" ? raw.replace(/^>(?=>*From )/gm, "") : raw);
     if (!addresses.has(email.from?.address?.toLowerCase() ?? "")) continue;
     const content = stripSentBody(email.text || htmlText(email.html || ""));
     if (!content || seen.has(content)) continue;
