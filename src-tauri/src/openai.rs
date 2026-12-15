@@ -20,7 +20,9 @@ const GENERATION_FAILED: AppError =
 #[serde(rename_all = "camelCase")]
 pub struct GenerateInput {
     system_prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
     user_prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
     messages: Option<Vec<ChatTurn>>,
     #[serde(default = "default_temperature")]
     temperature: f64,
@@ -153,12 +155,14 @@ struct CompletionResponse {
     usage: CompletionUsage,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateResult {
-    text: String,
-    finish_reason: String,
-    model: String,
+    pub text: String,
+    #[serde(default)]
+    pub finish_reason: String,
+    #[serde(default)]
+    pub model: String,
 }
 
 pub fn client() -> Result<Client, reqwest::Error> {

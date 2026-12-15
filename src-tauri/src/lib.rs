@@ -7,6 +7,7 @@ mod hash;
 mod history;
 mod openai;
 mod paths;
+mod proxy;
 mod samples;
 mod secrets;
 mod settings;
@@ -43,14 +44,25 @@ async fn remove_openai_key() -> AppResult<()> {
 async fn generate_text(
     app: AppHandle,
     client: State<'_, reqwest::Client>,
+    proxy_client: State<'_, proxy::ProxyClient>,
     input: openai::GenerateInput,
+    operation: Option<String>,
+    device_id: Option<String>,
 ) -> AppResult<openai::GenerateResult> {
-    input.validate()?;
-    let key = secrets::openai_key()?.ok_or(AppError::Drafting(
-        "Add your OpenAI API key in Settings to use AI drafting.",
-    ))?;
-    let ledger = root(&app).await?.0.join("openai-usage.json");
-    openai::generate(&client, &ledger, &key, input).await
+    let key = secrets::openai_key()?;
+    proxy::dispatch_generate(
+        key,
+        |api_key, validated| async move {
+            let ledger = root(&app).await?.0.join("openai-usage.json");
+            openai::generate(&client, &ledger, &api_key, validated).await
+        },
+        &proxy_client,
+        proxy::configured_base_url(),
+        operation.as_deref(),
+        device_id.as_deref(),
+        input,
+    )
+    .await
 }
 
 #[tauri::command]
@@ -187,6 +199,7 @@ async fn open_data_dir(app: AppHandle) -> AppResult<()> {
 pub fn run() {
     tauri::Builder::default()
         .manage(openai::client().expect("failed to initialize OpenAI HTTP client"))
+        .manage(proxy::ProxyClient::new().expect("failed to initialize Ghostwriter proxy HTTP client"))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
