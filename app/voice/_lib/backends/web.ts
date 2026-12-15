@@ -1,7 +1,6 @@
 "use client";
 
 import type {
-  ArchiveGenerationInput,
   ArchivedGenerationMeta,
   Correction,
   CorrectionsLog,
@@ -323,10 +322,6 @@ export async function saveProfile(p: VoiceProfile): Promise<void> {
   });
 }
 
-export async function clearProfile(): Promise<void> {
-  lsRemove(LS_PROFILE);
-}
-
 /* === corrections === */
 
 type StoredCorrections = {
@@ -407,43 +402,9 @@ type StoredGeneration = {
   createdAt: number;
   request: string;
   source: string | null;
-  systemPrompt: string;
-  draftV1: string;
-  draftV2: string | null;
   finalText: string;
   meta: ArchivedGenerationMeta;
 };
-
-function isoDirname(timestamp: number, request: string): string {
-  const iso = new Date(timestamp)
-    .toISOString()
-    .replace(/[:.]/g, "-")
-    .replace(/-\d{3}Z$/, "Z");
-  const slug = slugify(request || "generation");
-  return `${iso}-${slug}`;
-}
-
-export async function archiveGeneration(
-  input: ArchiveGenerationInput,
-): Promise<string> {
-  const createdAt = now();
-  const id = isoDirname(createdAt, input.request);
-  const stored: StoredGeneration = {
-    id,
-    createdAt,
-    request: input.request,
-    source: input.source ?? null,
-    systemPrompt: input.systemPrompt,
-    draftV1: input.draftV1,
-    draftV2: input.draftV2 ?? null,
-    finalText: input.finalText,
-    meta: input.meta,
-  };
-  await tx<IDBValidKey>(STORE_GENERATIONS, "readwrite", (store) =>
-    store.put(stored),
-  );
-  return id;
-}
 
 export async function listGenerations(): Promise<GenerationSummary[]> {
   const all = await tx<StoredGeneration[]>(
@@ -476,12 +437,6 @@ export async function readGeneration(id: string): Promise<GenerationFull> {
     finalText: stored.finalText,
     meta: stored.meta,
   };
-}
-
-export async function deleteGeneration(id: string): Promise<void> {
-  await tx<undefined>(STORE_GENERATIONS, "readwrite", (store) =>
-    store.delete(id),
-  );
 }
 
 /* === misc === */

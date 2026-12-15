@@ -2,8 +2,8 @@ import type { ChatTurn, WritingFormat } from "./types";
 
 export const STUDIO_KEY = "gw.studio.v1";
 
-export type EditPair = { draft: string; rewrite: string };
-export type DraftSuggestion = {
+type EditPair = { draft: string; rewrite: string };
+type DraftSuggestion = {
   base: string;
   text: string;
   instruction: string;
@@ -24,7 +24,7 @@ export type StudioDraft = {
   done: boolean;
   suggestion?: DraftSuggestion;
 };
-export type LearnJob = EditPair & {
+type LearnJob = EditPair & {
   id: string;
   draftId: string;
   request: string;

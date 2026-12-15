@@ -5,14 +5,13 @@
   color: var(--ink);
   font-size: 14px;
 }
-.profiles-crumb, .profiles-heading, .profiles-identity, .profiles-row,
+.profiles-heading, .profiles-identity, .profiles-row,
 .profiles-actions, .profiles-preference-header {
   display: flex;
   align-items: center;
   gap: 12px;
 }
-.profiles-crumb { margin-bottom: 24px; font-size: 12px; color: var(--muted); }
-.profiles-crumb a:hover, .profiles-name:hover { text-decoration: underline; text-underline-offset: .2em; }
+.profiles-name:hover { text-decoration: underline; text-underline-offset: .2em; }
 .profiles-heading, .profiles-row, .profiles-preference-header { justify-content: space-between; }
 .profiles-heading { margin-bottom: 25px; flex-wrap: wrap; }
 .profiles-actions { flex-wrap: wrap; }

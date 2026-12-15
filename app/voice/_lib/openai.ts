@@ -20,7 +20,7 @@ type GenerateOptions = TransportOptions & {
   draftOutput?: { format?: "email" | "tweet" | "blog"; emailIdentity?: ReturnType<typeof inferEmailIdentity> };
 };
 
-export type GenerateResult = {
+type GenerateResult = {
   text: string;
   finishReason: string;
   model: string;

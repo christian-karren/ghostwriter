@@ -193,7 +193,7 @@ export default function WritingStudio() {
           catch (error) { setError(error instanceof Error ? error.message : String(error)); }
         }}>Apply revision</button><button className="studio-button" onClick={() => edit(draft.id, (d) => ({ ...d, suggestion: undefined }))}>Keep my draft</button></div>
       </div>}
-      <div className={`studio-paper-wrap ${!hasDraft ? "is-empty" : ""}`}>
+      <div className="studio-paper-wrap">
         <textarea ref={canvas} className="studio-paper" aria-label="Draft text" spellCheck value={draft.canvas} style={{ fontSize: 19 }}
           onChange={(e) => { setBlankId(draft.id); setSelection(null); edit(draft.id, (d) => ({ ...d, canvas: e.target.value, done: false, updatedAt: Date.now() })); }}
           onSelect={(e) => { const { selectionStart: start, selectionEnd: end } = e.currentTarget; setSelection(end > start ? { start, end } : null); }} />

@@ -57,7 +57,6 @@ export const saveSettings = backend.saveSettings;
 
 export const loadProfile = backend.loadProfile;
 export const saveProfile = backend.saveProfile;
-export const clearProfile = backend.clearProfile;
 
 /* corrections */
 
@@ -69,10 +68,8 @@ export const clearCorrections = backend.clearCorrections;
 
 /* history */
 
-export const archiveGeneration = backend.archiveGeneration;
 export const listGenerations = backend.listGenerations;
 export const readGeneration = backend.readGeneration;
-export const deleteGeneration = backend.deleteGeneration;
 
 /* misc */
 

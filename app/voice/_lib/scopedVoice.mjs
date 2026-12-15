@@ -45,7 +45,7 @@ export function retrieveExamples(samples, query, limit = 6, now = Date.now()) {
 }
 
 /** @param {string} text @param {number} [width] */
-export function excerpt(text, width = 1400) {
+function excerpt(text, width = 1400) {
   const chars = Array.from(text.trim());
   if (chars.length <= width) return chars.join("");
   const size = Math.floor((width - 12) / 3);
@@ -70,7 +70,7 @@ export function isProfileStale(profile, samples) {
 }
 
 /** @param {Exemplar[]} samples */
-export function measurements(samples) {
+function measurements(samples) {
   const counts = samples.map(({ content }) => (content.match(WORD) ?? []).length).sort((a, b) => a - b);
   const text = samples.map((s) => s.content).join("\n\n");
   return {

@@ -105,31 +105,6 @@ body {
     0 2px 8px -4px rgba(40, 28, 80, 0.18);
 }
 
-.surface-soft {
-  background: rgba(255, 255, 255, 0.7);
-  backdrop-filter: blur(16px) saturate(1.15);
-  -webkit-backdrop-filter: blur(16px) saturate(1.15);
-  border: 1px solid var(--line);
-  border-radius: 16px;
-  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.85) inset,
-    0 12px 32px -20px rgba(40, 28, 80, 0.35);
-}
-
-.divider {
-  height: 1px;
-  background: var(--line);
-}
-
-/* === generate page layout shift === */
-/* On desktop, push content right so it visually centers in a 1456px reference
-   width while the fixed Chat History sidebar occupies the left rail. On mobile
-   the sidebar is hidden, so content fills the natural viewport with no shift. */
-@media (min-width: 768px) {
-  .generate-page-shift {
-    padding-left: max(0px, calc((1456px - 100vw) / 2));
-  }
-}
-
 /* === eyebrows + labels === */
 
 .eyebrow {
@@ -262,14 +237,6 @@ body {
 .dropzone:hover::before {
   border-color: rgba(124, 58, 237, 0.4);
 }
-.dropzone-active::before {
-  border-color: var(--violet);
-}
-.dropzone-active {
-  background: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 0 0 1px rgba(124, 58, 237, 0.3),
-    0 0 48px -16px rgba(124, 58, 237, 0.45);
-}
 
 /* === reveal === */
 
@@ -285,57 +252,4 @@ body {
 }
 .reveal {
   animation: rise 280ms var(--ease) both;
-}
-
-/* === animated placeholder overlay === */
-
-.prompt-overlay {
-  position: absolute;
-  top: 0.7rem;
-  left: 0.95rem;
-  right: 0.95rem;
-  pointer-events: none;
-  color: var(--text-low);
-  font-size: 14px;
-  line-height: 1.625;
-  opacity: 1;
-  transform: translateY(0);
-  transition:
-    opacity 260ms var(--ease),
-    transform 260ms var(--ease);
-}
-/* On wide viewports, clamp to one line so longer prompts don't push the
-   textarea down. On mobile, allow wrapping so the full prompt is readable. */
-@media (min-width: 768px) {
-  .prompt-overlay {
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-  }
-}
-.prompt-overlay-exit {
-  opacity: 0;
-  transform: translateY(-10px);
-}
-.prompt-overlay-enter {
-  opacity: 0;
-  transform: translateY(10px);
-  transition: none;
-}
-
-/* === full-screen output overlay === */
-
-@keyframes overlay-fade-in {
-  from {
-    opacity: 0;
-    transform: translateY(4px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-
-.output-overlay {
-  animation: overlay-fade-in 280ms var(--ease) both;
 }
