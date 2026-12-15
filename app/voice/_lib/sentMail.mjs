@@ -16,6 +16,15 @@ export function isMbox(source) {
   return source.search(MBOX_SEPARATOR) !== -1;
 }
 
+/** @param {string} source */
+export function hasLeadingMailHeaders(source) {
+  const [headers] = source.trimStart().replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/, 1);
+  const lines = headers.split("\n");
+  return lines.every((line, index) => /^[\w-]+:/.test(line) || (index > 0 && /^[ \t]/.test(line))) &&
+    lines.some((line) => /^From:[ \t]*\S/i.test(line)) &&
+    lines.filter((line) => /^[\w-]+:/.test(line)).length > 1;
+}
+
 /** @param {string} body @param {boolean} [fromMbox] */
 export function stripSentBody(body, fromMbox = false) {
   const lines = body.replace(/\r\n?/g, "\n").split("\n");

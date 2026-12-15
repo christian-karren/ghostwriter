@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { authorSlug, detectFormat, existingEmailBodies, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
-import { parseSentMail, senderAddresses } from "../app/voice/_lib/sentMail.mjs";
+import { hasLeadingMailHeaders, parseSentMail, senderAddresses } from "../app/voice/_lib/sentMail.mjs";
 
 test("author voice slugs preserve non-Latin names and existing Latin normalization", () => {
   assert.equal(authorSlug("  宮崎 駿  "), "宮崎-駿");
@@ -23,9 +23,17 @@ test("inferred and manually selected email imports keep only authored text", () 
 test("Outlook exports keep the body after leading headers but not the quoted thread", async () => {
   const text = "From: Me <me@example.test>\r\nSent: Friday\r\nTo: Pat\r\nSubject: Meeting\r\n\r\nFriday works.\r\n\r\nFrom: Pat\r\nSent: Thursday\r\nTo: Me\r\nSubject: Meeting\r\n\r\nDoes Friday work?";
   assert.equal(detectFormat(text), "email");
+  assert.equal(hasLeadingMailHeaders(text), true);
   assert.equal(sampleImportContent(text, "email"), "Friday works.");
   const [pasted] = await parseSentMail(text, senderAddresses("me@example.test"));
   assert.equal(pasted.content, "Friday works.");
+});
+
+test("an authored paste with trailing Outlook quote headers is not raw mail", () => {
+  const text = "Friday works.\n\nFrom: Pat <pat@example.test>\nSent: Thursday\nTo: Me\nSubject: Meeting\n\nDoes Friday work?";
+  assert.equal(hasLeadingMailHeaders(text), false);
+  assert.equal(sampleImportContent(text, detectFormat(text)), "Friday works.");
+  assert.equal(hasLeadingMailHeaders("Subject: Meeting\nFrom: Me <me@example.test>\n\nFriday works."), true);
 });
 
 test("Markdown quoting an author does not get treated as email", () => {
