@@ -22,12 +22,20 @@ function containsQuote(/** @type {string} */ request, /** @type {string} */ quot
   const text = canonical(request);
   const literal = canonical(quote);
   if (!literal) return false;
+  // Check lexical boundaries across scripts without parsing identity intent.
+  const boundaries = new Set([0, text.length]);
+  for (const { index, segment } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
+    boundaries.add(index);
+    boundaries.add(index + segment.length);
+  }
   let index = text.indexOf(literal);
   while (index !== -1) {
     const before = text.slice(0, index);
     const after = text.slice(index + literal.length);
-    const possessive = /^'s(?=$|[^\p{L}\p{N}])/iu.test(after);
-    if (!/[\p{L}\p{N}]'?$/u.test(before) && (!/^'?[\p{L}\p{N}]/u.test(after) || possessive)) return true;
+    const possessive = /^'s(?=$|[^\p{L}\p{M}\p{N}])/iu.test(after);
+    const insideCompound = /[\p{L}\p{M}\p{N}]['\u2010\u2011-]$/u.test(before) ||
+      (!possessive && /^['\u2010\u2011-][\p{L}\p{M}\p{N}]/u.test(after));
+    if (!insideCompound && boundaries.has(index) && (boundaries.has(index + literal.length) || possessive)) return true;
     index = text.indexOf(literal, index + 1);
   }
   return false;
