@@ -198,3 +198,14 @@ test("signature authorization requires a directive or an assigned field, not a r
     }
   }
 });
+
+test("identity directives preserve meaning across wrapped text and inline field prose", () => {
+  const source = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nBest,\nMorgan" }], "self");
+  const draft = "Tuesday works.\n\nCheers,\nRiley";
+  const positive = ["Sign\noff using Cheers, Riley.", "Use\nmy signature Cheers, Riley.", "Signature: Cheers, Riley, and keep it brief.", "End the reply: Cheers, Riley.", "Close:\nCheers, Riley.", "Use Cheers, Riley as\nthe signature."];
+  const negative = ["Do\nnot use this closing Cheers, Riley.", "Do not use\nSignature: Cheers, Riley.", "Do not\nsign off using Cheers, Riley.", "Don't\nuse Cheers, Riley as the signature."];
+  for (const directive of positive) assert.equal(applyEmailIdentity(draft, source, directive), draft, directive);
+  for (const directive of negative) assert.equal(applyEmailIdentity(draft, source, directive), "Tuesday works.\n\nBest,\nMorgan", directive);
+  assert.equal(applyEmailIdentity(draft, source, "Do not use Cheers, Riley as the signature. Use Cheers, Riley as the signature."), draft);
+  assert.equal(applyEmailIdentity(draft, source, "Use Cheers, Riley as the signature. Do not use Cheers, Riley as the signature."), "Tuesday works.\n\nBest,\nMorgan");
+});

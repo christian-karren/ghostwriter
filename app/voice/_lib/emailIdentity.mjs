@@ -123,11 +123,11 @@ function requestedIdentity(value, instruction, kind) {
   if (!value || hasDraftPlaceholder(value, false)) return false;
   const normalize = (/** @type {string} */ text) => identityText(text).replace(/["“”]/g, "").replace(/[,!]/g, " ").replace(/\s+/g, " ").trim();
   const part = normalize(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const label = kind === "greeting" ? "greeting|salutation|opening" : "signature|sign[- ]?off|closing|sender(?: name)?";
+  const label = kind === "greeting" ? "greeting|salutation|opening" : "signature|sign(?:-|\\s+)?off|closing|sender(?: name)?";
   const subject = "(?: (?:it|(?:the|this|my) (?:email|message|reply)))?";
   const connector = " (?:as|of|with|using)";
   const action = kind === "greeting" ? `(?:start|begin|open)${subject}(?:${connector})?`
-    : `(?:sign(?:[ -]?off)?${subject}(?: off)?(?:${connector})?|(?:end|finish|close)${subject}${connector})`;
+    : `(?:sign(?:(?:-|\\s+)?off)?${subject}(?: off)?(?:${connector})?|(?:end|finish|close)${subject}(?:${connector}|\\s*[:=]))`;
   const command = `(?:${action}|(?:use|keep)(?: the| my| this)? (?:${label})(?:${connector})?${kind === "signature" ? "|my (?:full )?name(?: is)?" : ""})`;
   const input = instruction.split(/\r?\n/).map(normalize).join("\n");
   const valuePattern = part.replace(/ /g, "\\s+");
@@ -135,12 +135,20 @@ function requestedIdentity(value, instruction, kind) {
   const patterns = [
     `\\b${command}[\\s:=]*['’]?${valuePattern}${boundary}`,
     `\\b(?:use|keep)\\s+['’]?${valuePattern}\\s*['’]?\\s+as (?:the |my |this )?(?:${label})\\b`,
-    `(?:^|[.!?;\\n])\\s*(?:${label})[\\s:=]+['’]?${valuePattern}['’]?\\s*(?=$|[.!?;\\n])`,
+    `(?:^|[.!?;\\n])\\s*(?:${label})\\s*[:=]\\s*['’]?${valuePattern}${boundary}`,
+    `(?:^|[.!?;\\n])\\s*(?:${label})\\s+['’]?${valuePattern}['’]?\\s*(?=$|[.!?;\\n])`,
   ];
-  return patterns.some((pattern) => {
-    const match = new RegExp(pattern, "iu").exec(input);
-    return Boolean(match && !/(?:\bdo not|\bdon['’]t|\bnever|\bavoid)\s*$/i.test(input.slice(0, match.index)));
-  });
+  const matches = patterns.flatMap((pattern) => [...input.matchAll(new RegExp(pattern.replace(/ /g, "\\s+"), "giu"))])
+    .sort((a, b) => a.index - b.index || b[0].length - a[0].length);
+  const directives = /** @type {RegExpExecArray[]} */ ([]);
+  for (const match of matches) {
+    const previous = directives.at(-1);
+    // A nested field must not escape the polarity of its enclosing command.
+    if (!previous || match.index >= previous.index + previous[0].length) directives.push(match);
+  }
+  const match = directives.at(-1);
+  const start = match && match.index + match[0].search(/\p{L}/u);
+  return Boolean(match && !/(?:\bdo\s+not|\bdon['’]t|\bnever|\bavoid)\s*$/i.test(input.slice(0, start)));
 }
 
 /** @param {string} text @param {ReturnType<typeof inferEmailIdentity>} identity @param {string} [userInput] @param {string} [instruction] */
