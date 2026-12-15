@@ -115,10 +115,13 @@ export function emailIdentityInstruction({ greeting, signature }) {
   ].join(" ");
 }
 
+/** @param {string} text */
+const identityText = (text) => text.normalize("NFC").replace(/[‘’]/g, "'");
+
 /** @param {string} value @param {string} instruction @param {"greeting" | "signature"} kind */
 function requestedIdentity(value, instruction, kind) {
   if (!value || hasDraftPlaceholder(value, false)) return false;
-  const normalize = (/** @type {string} */ text) => text.replace(/["“”]/g, "").replace(/[‘’]/g, "'").replace(/[,!]/g, " ").replace(/\s+/g, " ").trim();
+  const normalize = (/** @type {string} */ text) => identityText(text).replace(/["“”]/g, "").replace(/[,!]/g, " ").replace(/\s+/g, " ").trim();
   const part = normalize(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
   const label = kind === "greeting" ? "greeting|salutation|opening" : "signature|sign[- ]?off|closing|sender(?: name)?";
   const subject = "(?: (?:it|(?:the|this|my) (?:email|message|reply)))?";
@@ -138,11 +141,12 @@ function requestedIdentity(value, instruction, kind) {
 
 /** @param {string} text @param {ReturnType<typeof inferEmailIdentity>} identity @param {string} [userInput] @param {string} [instruction] */
 export function applyEmailIdentity(text, { greeting, signature }, userInput = "", instruction = userInput) {
+  userInput = identityText(userInput);
   const lines = text.trimStart().split(/\r?\n/);
   const match = greetingMatch(lines[0]?.trim() ?? "");
   if (match) {
     lines.shift();
-    const name = match[2]?.trim();
+    const name = match[2] && identityText(match[2].trim());
     const supplied = name && !hasDraftPlaceholder(name) &&
       new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(userInput);
     const requested = requestedIdentity(match[0], instruction, "greeting");

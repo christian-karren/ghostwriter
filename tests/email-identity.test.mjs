@@ -162,6 +162,11 @@ test("a requested greeting register is independent of the supplied recipient nam
   assert.equal(applyEmailIdentity(draft, identity, "Use Dear as the greeting."), "Tuesday works.\n\nBest,\nRiley", "A register override does not authorize an invented recipient");
   const apostrophe = draft.replace("Taylor", "Taylor O'Neil");
   assert.equal(applyEmailIdentity(apostrophe, identity, "Use “Dear Taylor O’Neil,” as the greeting."), apostrophe);
+  assert.equal(applyEmailIdentity(apostrophe, identity, "Reply to Taylor O’Neil. Use Dear as the greeting."), apostrophe);
+  const accented = draft.replace("Taylor", "José");
+  assert.equal(applyEmailIdentity(accented, identity, "Reply to Jose\u0301. Use Dear as the greeting."), accented);
+  const initial = draft.replace("Taylor", "J. Patel");
+  assert.equal(applyEmailIdentity(initial, identity, "Reply to JX Patel. Use Dear as the greeting."), "Tuesday works.\n\nBest,\nRiley");
 });
 
 test("identity actions share as, with and using connectors", () => {
