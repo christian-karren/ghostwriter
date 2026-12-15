@@ -1,7 +1,7 @@
 "use client";
 
 import { useId, useRef, useState } from "react";
-import { addSample, hydrateSamples, listVoices, loadSamples } from "../_lib/storage";
+import { addSample, hydrateSamples, isTauriEnv, listVoices, loadSamples } from "../_lib/storage";
 import { refreshScopedProfile } from "../_lib/profile";
 import { detectFormat, splitWriting } from "../_lib/sampleImport.mjs";
 import { isMbox, parseSentMail, senderAddresses } from "../_lib/sentMail.mjs";
@@ -74,7 +74,8 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
     const value = paste.trim();
     if (value) {
       if (value.split(/\s+/).every((part) => /^https?:\/\/[^\s]+$/i.test(part))) {
-        for (const url of value.split(/\s+/)) {
+        if (isTauriEnv()) errors.push("The desktop app cannot import article URLs. Paste the article text instead.");
+        else for (const url of value.split(/\s+/)) {
           try { const article = await readUrl(url); add(article.name, article.content, false, "blog", article.sourceDate); }
           catch { errors.push(`${url}: Could not read directly. Paste the article text instead.`); }
         }
