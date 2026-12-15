@@ -107,8 +107,8 @@ export default function SamplesPage() {
         throw new Error("This mailbox is over 64 MB. Export only Sent from Takeout or try a smaller file.");
       }
       const pasted = sentText.trim();
-      const raw = sentFile ? await sentFile.text() : pasted;
-      const hasHeaders = /^[\w-]+:/i.test(raw) && /^From:\s*.+$/im.test(raw.split(/\r?\n\r?\n/, 1)[0]);
+      const raw = sentFile ? new Uint8Array(await sentFile.arrayBuffer()) : pasted;
+      const hasHeaders = /^[\w-]+:/i.test(pasted) && /^From:\s*.+$/im.test(pasted.split(/\r?\n\r?\n/, 1)[0]);
       const cleaned = stripSentBody(pasted);
       const imported = sentFile || hasHeaders || isMbox(pasted)
         ? await parseSentMail(raw, addresses)
