@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from "react";
 import { addSample, hydrateSamples, isTauriEnv, listVoices, loadSamples } from "../_lib/storage";
 import { refreshScopedProfile } from "../_lib/profile";
-import { authorSlug, detectFormat, splitWriting } from "../_lib/sampleImport.mjs";
+import { authorSlug, detectFormat, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
 import { isMbox, parseSentMail, senderAddresses } from "../_lib/sentMail.mjs";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { FORMATS } from "../_lib/scopedVoice.mjs";
@@ -26,6 +26,10 @@ async function readUrl(url: string) {
   const sourceDate = Date.parse(document.querySelector('meta[property="article:published_time"]')?.getAttribute("content") ?? "");
   return { name: document.title || url, content: blocks.map((node) => node.textContent?.trim()).join("\n\n"),
     sourceDate: Number.isFinite(sourceDate) ? sourceDate : undefined };
+}
+
+function reviewedContent(entry: Entry) {
+  return entry.sent ? entry.content : sampleImportContent(entry.content, entry.format);
 }
 
 export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => Promise<void>; allowAuthors?: boolean }) {
@@ -118,10 +122,12 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
       }
       const existing = new Set((await hydrateSamples(matching)).map((s) => s.content.trim()));
       for (const item of entries) {
-        if (!existing.has(item.content.trim())) {
+        const content = reviewedContent(item);
+        if (!content) throw new Error(`${item.name}: no authored text remains. Remove it or change its format.`);
+        if (!existing.has(content)) {
           await addSample({ name: item.name, kind: item.sent ? "sent" : voiceId === "self" ? "own" : "liked",
-            bytes: new TextEncoder().encode(item.content), mimeType: "text/plain", format: item.format, voiceId, sourceDate: item.sourceDate });
-          existing.add(item.content.trim());
+            bytes: new TextEncoder().encode(content), mimeType: "text/plain", format: item.format, voiceId, sourceDate: item.sourceDate });
+          existing.add(content);
           saved++;
         }
         setEntries((previous) => previous.filter((entry) => entry.id !== item.id));
@@ -190,7 +196,7 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
     <GhostButton disabled={busy || (!files.length && !paste.trim()) || (needsSender && !senderAddresses(sender).size)} onClick={() => void prepare()}>{busy ? "Working…" : "Review imports"}</GhostButton>
     {entries.length > 0 && <div className="space-y-2">
       {entries.map((entry) => <div className="flex flex-wrap items-center gap-2" key={entry.id}>
-        <span title={entry.content.slice(0, 240)}>{entry.name}</span>
+        <span title={reviewedContent(entry).slice(0, 240)}>{entry.name}</span>
         <select aria-label={`Format for ${entry.name}`} value={entry.format} disabled={busy}
           onChange={(event) => setEntries((previous) => previous.map((item) => item.id === entry.id ? { ...item, format: event.target.value as WritingFormat } : item))}>
           {FORMATS.map((format) => <option key={format}>{format}</option>)}

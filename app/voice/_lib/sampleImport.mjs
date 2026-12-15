@@ -1,3 +1,5 @@
+import { stripSentBody } from "./sentMail.mjs";
+
 /** @param {string} name */
 export function authorSlug(name) {
   return name.trim().normalize("NFKC").toLowerCase()
@@ -8,9 +10,14 @@ export function authorSlug(name) {
 /** @param {string} text */
 export function detectFormat(text) {
   const trimmed = text.trim();
-  if (/^(?:From|To|Subject):\s|^(?:hi|hey|hello|dear)\b[^\n]*[,!:]\s*\n/im.test(trimmed)) return "email";
+  if (/^(?:From|To|Subject):\s|^(?:hi|hey|hello|dear)\b[^\n]*[,!:]\s*\n|^On .+\bwrote:\s*$|^(?:Sent from my\b|Get Outlook for\b)/im.test(trimmed)) return "email";
   if (!/\n\s*\n|^#{1,6}\s/m.test(trimmed) && Array.from(trimmed).length <= 280) return "tweet";
   return "blog";
+}
+
+/** @param {string} text @param {string} format */
+export function sampleImportContent(text, format) {
+  return format === "email" ? stripSentBody(text) : text.trim();
 }
 
 /** @param {string} text */
