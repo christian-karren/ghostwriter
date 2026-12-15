@@ -134,6 +134,7 @@ export function acceptSuggestion(draft: StudioDraft): StudioDraft {
 export function finishDraft(state: StudioState, draftId: string, shouldLearn: (a: string, b: string) => boolean, markDone = false): StudioState {
   const draft = state.drafts.find((d) => d.id === draftId);
   if (!draft) return state;
+  if (draft.voiceId !== "self") return { ...state, drafts: state.drafts.map((d) => d.id === draftId ? { ...d, done: markDone || d.done } : d) };
   const pairs = [...draft.segments, { draft: draft.baseline, rewrite: draft.canvas }];
   const jobs = [...state.jobs];
   for (const pair of pairs) {

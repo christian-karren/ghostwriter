@@ -47,6 +47,14 @@ test("switching starters replaces the previous instruction but keeps notes", () 
   assert.equal(withStarter(second, post.format, post.instruction).composer, second.composer);
 });
 
+test("author drafts stay source-led instead of learning personal edits", () => {
+  const state = emptyStudio();
+  Object.assign(state.drafts[0], { voiceId: "author:ben-thompson", baseline: "Generated draft.", canvas: "My own rewritten opinion." });
+  const done = finishDraft(state, state.activeId, () => true, true);
+  assert.equal(done.drafts[0].done, true);
+  assert.deepEqual(done.jobs, []);
+});
+
 test("selection revision preserves all text outside the exact selected span", () => {
   const base = "My opening. This part is wordy. My closing.";
   const start = base.indexOf("This");
