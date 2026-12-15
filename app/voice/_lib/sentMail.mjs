@@ -9,8 +9,8 @@ export function isMbox(source) {
   return source.search(MBOX_SEPARATOR) !== -1;
 }
 
-/** @param {string} body */
-export function stripSentBody(body) {
+/** @param {string} body @param {boolean} [fromMbox] */
+export function stripSentBody(body, fromMbox = false) {
   const lines = body.replace(/\r\n?/g, "\n").split("\n");
   const output = [];
   for (let i = 0; i < lines.length; i++) {
@@ -18,7 +18,7 @@ export function stripSentBody(body) {
     const outlookQuote = /^\s*From:\s*\S/i.test(line) &&
       lines.slice(i + 1, i + 6).filter((next) => /^\s*(?:Sent|Date|To|Subject):/i.test(next)).length >= 2;
     if (QUOTE_BLOCK.test(line) || outlookQuote || SIGNATURE.test(line.trim())) break;
-    if (/^\s*>/.test(line)) continue;
+    if (/^\s*>/.test(line) && !(fromMbox && /^>+From /.test(line))) continue;
     const attributionLines = /^\s*On\s/i.test(line) && [1, 2, 3].find((length) =>
       /^\s*On\s.+\bwrote:\s*$/i.test(lines.slice(i, i + length).join(" ")),
     );
@@ -55,17 +55,40 @@ export function senderAddresses(value) {
   return new Set(value.toLowerCase().split(/[;,\s]+/).filter((address) => /^[^@<>\s]+@[^@<>\s]+\.[^@<>\s]+$/.test(address)));
 }
 
+/** @param {string} source @param {Uint8Array | null} bytes @param {boolean} fromMbox */
+function unescapeMessage(source, bytes, fromMbox) {
+  if (!fromMbox) return bytes ?? source;
+  const escapedFrom = /^>(?=>*From )/gm;
+  if (!bytes) return source.replace(escapedFrom, "");
+  const offsets = [...source.matchAll(escapedFrom)].map((match) => match.index);
+  if (!offsets.length) return bytes;
+  const unescaped = new Uint8Array(bytes.length - offsets.length);
+  let start = 0;
+  for (const [removed, offset] of offsets.entries()) {
+    unescaped.set(bytes.subarray(start, offset), start - removed);
+    start = offset + 1;
+  }
+  unescaped.set(bytes.subarray(start), start - offsets.length);
+  return unescaped;
+}
+
 /** @param {string | Uint8Array} input */
 function* messages(input) {
   const bytes = typeof input === "string" ? null : input;
   const source = typeof input === "string" ? input : new TextDecoder("iso-8859-1").decode(input);
   let start = 0;
+  let fromMbox = false;
+  const slice = (end = source.length) => ({
+    raw: unescapeMessage(source.slice(start, end), bytes?.subarray(start, end) ?? null, fromMbox),
+    fromMbox,
+  });
   for (const match of source.matchAll(MBOX_SEPARATOR)) {
-    if (match.index > start) yield bytes?.subarray(start, match.index) ?? source.slice(start, match.index);
+    if (match.index > start) yield slice(match.index);
     start = match.index + match[0].length;
     if (source[start] === "\n") start++;
+    fromMbox = true;
   }
-  if (start < source.length) yield bytes?.subarray(start) ?? source.slice(start);
+  if (start < source.length) yield slice();
 }
 
 /** @param {string | Uint8Array} source @param {Set<string>} addresses @param {{ limit?: number, existing?: Set<string> }} [options] */
@@ -74,10 +97,10 @@ export async function parseSentMail(source, addresses, { limit = 30, existing } 
   const normalized = typeof source === "string" ? source.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "") : source;
   const result = [];
   const seen = new Set(existing);
-  for (const raw of messages(normalized)) {
-    const email = await PostalMime.parse(typeof raw === "string" ? raw.replace(/^>(?=>*From )/gm, "") : raw);
+  for (const { raw, fromMbox } of messages(normalized)) {
+    const email = await PostalMime.parse(raw);
     if (!addresses.has(email.from?.address?.toLowerCase() ?? "")) continue;
-    const content = stripSentBody(email.text || htmlText(email.html || ""));
+    const content = stripSentBody(email.text || htmlText(email.html || ""), fromMbox);
     if (!content || seen.has(content)) continue;
     seen.add(content);
     result.push({ name: email.subject?.trim() || "Sent message", content });
