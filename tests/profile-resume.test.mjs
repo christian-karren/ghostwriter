@@ -31,3 +31,33 @@ test("partial profile cache survives a failed request but is never exposed as a 
   await refreshScopedProfile("self", samples);
   assert.equal(calls, 3, "The completed cache is reused without an extra request");
 });
+
+test("interrupted updates retain exactly the last completed profile across reload and source removal", async (t) => {
+  let values = new Map();
+  globalThis.localStorage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  t.after(() => { delete globalThis.localStorage; });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => [4, 6].includes(++calls)
+    ? Response.json({ error: "daily quota" }, { status: 429 })
+    : Response.json({ text: `Notes ${calls}.`, model: "stub", finishReason: "stop" }));
+  const original = [{ id: "email", voiceId: "self", format: "email", content: "Synthetic email." }];
+  const completed = await refreshScopedProfile("self", original);
+  const added = [...original, { id: "blog", voiceId: "self", format: "blog", content: "Synthetic blog." }];
+  await assert.rejects(refreshScopedProfile("self", added), /daily quota/);
+  values = new Map(JSON.parse(JSON.stringify([...values])));
+  assert.equal(readScopedProfile("self", added), undefined, "Never expose an old profile for changed sources");
+  assert.deepEqual(await refreshScopedProfile("self", original), completed);
+  assert.equal(calls, 4, "Removing the addition must not require another model call");
+
+  added[1] = { ...added[1], content: "Changed synthetic blog." };
+  await assert.rejects(refreshScopedProfile("self", added), /daily quota/);
+  const cached = JSON.parse(values.get("gw.voice-profile.v2:self"));
+  assert.deepEqual(cached.previous.profile, completed);
+  assert.equal(cached.previous.previous, undefined, "Do not grow a chain of incomplete snapshots");
+  assert.deepEqual(readScopedProfile("self", original), completed);
+  const resumed = await refreshScopedProfile("self", added);
+  assert.equal(calls, 7, "The updated format remains resumable alongside the completed snapshot");
+  assert.equal(resumed.core, "Notes 7.");
+  assert.deepEqual(readScopedProfile("self", added), resumed);
+  assert.equal(JSON.parse(values.get("gw.voice-profile.v2:self")).previous, undefined);
+});

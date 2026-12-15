@@ -8,14 +8,17 @@ export { isProfileStale } from "./scopedVoice.mjs";
 
 const pending = new Map<VoiceId, Promise<ScopedProfile>>();
 type ScopedProfile = Awaited<ReturnType<typeof buildScopedProfile>>;
+type CompletedCache = { fingerprint: string; profile: ScopedProfile };
+type ProfileCache = CompletedCache & { complete?: boolean; previous?: CompletedCache };
 
 export function readScopedProfile(voiceId: VoiceId, samples: SampleMeta[]): ScopedProfile | undefined {
-  const saved = readCache(voiceId);
-  if (!saved || saved.complete === false || saved.fingerprint !== profileFingerprint(samples)) return undefined;
+  const latest = readCache(voiceId);
+  const saved = latest?.complete === false ? latest.previous : latest;
+  if (!saved || saved.fingerprint !== profileFingerprint(samples)) return undefined;
   return saved.profile;
 }
 
-function readCache(voiceId: VoiceId): { fingerprint: string; profile: ScopedProfile; complete?: boolean } | undefined {
+function readCache(voiceId: VoiceId): ProfileCache | undefined {
   try {
     return JSON.parse(localStorage.getItem(`gw.voice-profile.v2:${voiceId}`) ?? "null") ?? undefined;
   } catch {
@@ -34,8 +37,11 @@ export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[]):
 
   const run = (async () => {
     const fingerprint = profileFingerprint(samples);
-    const profile = await buildScopedProfile(samples, generateText, readCache(voiceId)?.profile, (partial) => {
-      localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint, profile: partial, complete: false }));
+    const saved = readCache(voiceId);
+    const completed = saved?.complete === false ? saved.previous : saved;
+    const previous = completed && { fingerprint: completed.fingerprint, profile: completed.profile };
+    const profile = await buildScopedProfile(samples, generateText, saved?.profile, (partial) => {
+      localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint, profile: partial, complete: false, previous }));
     });
     localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint, profile }));
     return profile;
