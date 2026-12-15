@@ -71,6 +71,11 @@ test("literal evidence follows non-spaced words without splitting hyphenated nam
   }
 });
 
+test("compact punctuation-delimited identity labels still ground literal values", () => {
+  const response = email({ salutation: part("Dear"), recipient: part("Anne"), greetingPunctuation: ",", sender: part("Riley") });
+  assert.equal(renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Greeting:Dear;To:Anne;Signature:Riley"), "Dear Anne,\n\nTuesday works.\n\nRiley");
+});
+
 test("unsupported names, attached-context quotes and invented profile values reject rather than rewrite", () => {
   const identity = inferEmailIdentity([{ kind: "sent", content: "Ready.\n\nBest,\nMorgan" }], "self");
   for (const sender of [part("Riley"), part("Riley", "profile"), part("Morgan Riley", "profile")]) {
