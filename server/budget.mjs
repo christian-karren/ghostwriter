@@ -34,12 +34,12 @@ export function createBudget({ dailyRequests, dailyTokens, maxSpend, rates, path
     state = next;
   }
 
-  function reserve(identities, estimated) {
+  function reserve(identities, estimated, requestRates = rates) {
     const day = new Date(now()).toISOString().slice(0, 10);
     const users = day === state.day ? { ...state.users } : {};
     const keys = [...new Set(identities)];
     const tokens = estimated.input + estimated.output;
-    const cost = tokenCost(estimated, rates);
+    const cost = tokenCost(estimated, requestRates);
     if (state.spent + cost > maxSpend) return { error: "The server's OpenAI spend limit has been reached." };
     for (const key of keys) {
       const count = users[key] ?? { requests: 0, tokens: 0 };
@@ -61,7 +61,7 @@ export function createBudget({ dailyRequests, dailyTokens, maxSpend, rates, path
             users[key] = { ...count, tokens: count.tokens - tokens + actual.input + actual.output };
           }
         }
-        const actualCost = tokenCost(actual, rates);
+        const actualCost = tokenCost(actual, requestRates);
         save({ ...state, users, spent: Math.max(0, state.spent - cost + actualCost) });
         settled = true;
         return { cost: actualCost, total: state.spent };

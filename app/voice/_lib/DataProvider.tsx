@@ -125,7 +125,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Debounced so rapid sample uploads only trigger one extraction.
   useEffect(() => {
     if (!settings?.onboardingComplete) return;
-    if (samples.length === 0) return;
+    if (!samples.some((s) => (s.voiceId ?? "self") === "self")) return;
     if (profile && !isProfileStale(profile, samples)) return;
     if (profile?.userEdited) return;
 
@@ -162,7 +162,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [samples, settings?.onboardingComplete, profile, refreshProfile]);
 
   const regenerateProfile = useCallback(async () => {
-    if (samples.length === 0) {
+    if (!samples.some((s) => (s.voiceId ?? "self") === "self")) {
       throw new Error("No samples to analyze. Add at least one writing sample first.");
     }
     if (inFlightRef.current) return;
@@ -173,6 +173,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const fullSamples = await hydrateSamples(samples);
       const next = await extractVoiceProfile({
         samples: fullSamples,
+        rebuild: true,
       });
       await saveProfile(next, false);
       await refreshProfile();

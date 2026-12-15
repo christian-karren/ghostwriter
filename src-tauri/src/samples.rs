@@ -18,6 +18,8 @@ pub struct SampleMeta {
     pub voice_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_date: Option<i64>,
     pub raw_path: String,
     pub extracted_path: Option<String>,
     pub content_hash: String,
@@ -34,6 +36,7 @@ pub struct AddSampleInput {
     pub kind: String,
     pub voice_id: Option<String>,
     pub format: Option<String>,
+    pub source_date: Option<i64>,
     pub bytes: Vec<u8>,
     pub mime_type: Option<String>,
     pub extracted_text: Option<String>,
@@ -44,6 +47,7 @@ pub struct AddSampleInput {
 pub struct UpdateSampleInput {
     pub name: Option<String>,
     pub text: Option<String>,
+    pub format: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -58,12 +62,22 @@ fn now_ms() -> i64 {
 }
 
 fn short_id_from(uuid: Uuid) -> String {
-    let bytes = uuid.as_bytes();
-    let hex = format!(
-        "{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3]
-    );
-    hex
+    uuid.simple().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samples_with_same_timestamp_have_distinct_filenames() {
+        let first = Uuid::parse_str("01234567-89ab-7000-8000-000000000001").unwrap();
+        let second = Uuid::parse_str("01234567-89ab-7000-8000-000000000002").unwrap();
+        assert_ne!(
+            raw_filename("pasted-writing", &short_id_from(first), "txt"),
+            raw_filename("pasted-writing", &short_id_from(second), "txt"),
+        );
+    }
 }
 
 fn ext_from_mime_or_name(mime: Option<&str>, name: &str) -> String {
@@ -199,6 +213,7 @@ pub async fn add(root: &DataRoot, input: AddSampleInput) -> AppResult<SampleMeta
         kind: input.kind,
         voice_id: input.voice_id,
         format: input.format,
+        source_date: input.source_date,
         raw_path: raw_rel,
         extracted_path: extracted_rel,
         content_hash,
@@ -258,6 +273,9 @@ pub async fn update(root: &DataRoot, id: &str, input: UpdateSampleInput) -> AppR
 
     if let Some(n) = input.name {
         meta.name = n;
+    }
+    if let Some(format) = input.format {
+        meta.format = Some(format);
     }
     meta.updated_at = now_ms();
 

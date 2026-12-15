@@ -18,6 +18,7 @@ export type SampleMeta = {
   ext: string;
   createdAt: number;
   updatedAt: number;
+  sourceDate?: number;
 };
 
 export type Sample = SampleMeta & { content: string };
@@ -37,6 +38,7 @@ export type Violation = {
 export type VoiceProfile = {
   profile: string;
   sampleIds: string[];
+  sampleFingerprint?: string;
   generatedAt: number;
   model: string;
   userEdited?: boolean;
