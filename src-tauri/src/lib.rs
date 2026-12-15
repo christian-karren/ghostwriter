@@ -1,6 +1,7 @@
 mod atomic;
 mod budget;
 mod corrections;
+mod draft_export;
 mod error;
 mod hash;
 mod history;
@@ -237,6 +238,7 @@ pub fn run() {
             read_generation,
             delete_generation,
             open_data_dir,
+            draft_export::export_draft,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

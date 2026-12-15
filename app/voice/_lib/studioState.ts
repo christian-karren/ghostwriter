@@ -1,0 +1,122 @@
+import type { ChatTurn, WritingFormat } from "./types";
+
+export const STUDIO_KEY = "gw.studio.v1";
+
+export type EditPair = { draft: string; rewrite: string };
+export type DraftSuggestion = {
+  base: string;
+  text: string;
+  instruction: string;
+  selection?: { start: number; end: number };
+};
+export type StudioDraft = {
+  id: string;
+  title: string;
+  format: WritingFormat;
+  voiceId: string;
+  canvas: string;
+  baseline: string;
+  segments: EditPair[];
+  turns: ChatTurn[];
+  context: { id: string; name: string; text: string }[];
+  composer: string;
+  updatedAt: number;
+  done: boolean;
+  suggestion?: DraftSuggestion;
+};
+export type LearnJob = EditPair & {
+  id: string;
+  draftId: string;
+  request: string;
+  format: WritingFormat;
+  voiceId: string;
+  status: "pending" | "failed" | "done";
+  error?: string;
+  lessons?: number;
+};
+export type StudioState = {
+  version: 1;
+  activeId: string;
+  drafts: StudioDraft[];
+  jobs: LearnJob[];
+};
+
+export function newDraft(format: WritingFormat = "email"): StudioDraft {
+  return {
+    id: crypto.randomUUID(), title: "Untitled draft", format, voiceId: "self",
+    canvas: "", baseline: "", segments: [], turns: [], context: [], composer: "",
+    updatedAt: Date.now(), done: false,
+  };
+}
+
+export function emptyStudio(): StudioState {
+  const draft = newDraft();
+  return { version: 1, activeId: draft.id, drafts: [draft], jobs: [] };
+}
+
+function isPair(value: unknown): value is EditPair {
+  return !!value && typeof value === "object" &&
+    typeof (value as EditPair).draft === "string" && typeof (value as EditPair).rewrite === "string";
+}
+
+/** Reject incompatible/corrupt saves rather than silently overwriting someone's writing. */
+export function parseStudio(raw: string | null): StudioState {
+  if (!raw) return emptyStudio();
+  const state = JSON.parse(raw) as StudioState;
+  const formats = new Set(["email", "tweet", "blog"]);
+  if (state.version !== 1 || !Array.isArray(state.drafts) || !state.drafts.length ||
+      !Array.isArray(state.jobs) || !state.drafts.every((d) =>
+        typeof d.id === "string" && typeof d.title === "string" && formats.has(d.format) &&
+        typeof d.voiceId === "string" && typeof d.canvas === "string" &&
+        typeof d.baseline === "string" && typeof d.composer === "string" &&
+        typeof d.updatedAt === "number" && typeof d.done === "boolean" &&
+        Array.isArray(d.segments) && d.segments.every(isPair) &&
+        Array.isArray(d.context) && d.context.every((c) => typeof c.id === "string" && typeof c.name === "string" && typeof c.text === "string") &&
+        Array.isArray(d.turns) && d.turns.every((t) => ["user", "assistant"].includes(t.role) && typeof t.content === "string") &&
+        (!d.suggestion || (typeof d.suggestion.base === "string" && typeof d.suggestion.text === "string" && typeof d.suggestion.instruction === "string"))) ||
+      !state.jobs.every((j) => isPair(j) && typeof j.id === "string" && typeof j.draftId === "string" &&
+        typeof j.request === "string" && typeof j.voiceId === "string" && formats.has(j.format) && ["pending", "failed", "done"].includes(j.status))) {
+    throw new Error("Your saved studio could not be opened. Its data has been kept intact. Export a recovery copy before clearing site data.");
+  }
+  if (!state.drafts.some((d) => d.id === state.activeId)) state.activeId = state.drafts[0].id;
+  return state;
+}
+
+export function suggestionText(suggestion: DraftSuggestion): string {
+  const { selection, base, text } = suggestion;
+  if (!selection) return text;
+  if (selection.start < 0 || selection.end <= selection.start || selection.end > base.length) {
+    throw new Error("That selection is no longer valid. Select the text again.");
+  }
+  return base.slice(0, selection.start) + text + base.slice(selection.end);
+}
+
+/** Only apply against the exact snapshot the agent saw. Never overwrite newer manual edits. */
+export function acceptSuggestion(draft: StudioDraft): StudioDraft {
+  const suggestion = draft.suggestion;
+  if (!suggestion) return draft;
+  if (draft.canvas !== suggestion.base) throw new Error("The draft changed. Ask for the revision again to keep your latest edits.");
+  const canvas = suggestionText(suggestion);
+  const segments = draft.baseline.trim() && draft.canvas.trim() && draft.baseline !== draft.canvas
+    ? [...draft.segments, { draft: draft.baseline, rewrite: draft.canvas }]
+    : draft.segments;
+  return { ...draft, canvas, baseline: canvas, segments, suggestion: undefined, done: false, updatedAt: Date.now() };
+}
+
+/** Repeated Copy/Export/Done clicks share stable jobs, including after a restart. */
+export function finishDraft(state: StudioState, draftId: string, shouldLearn: (a: string, b: string) => boolean, markDone = false): StudioState {
+  const draft = state.drafts.find((d) => d.id === draftId);
+  if (!draft) return state;
+  const pairs = [...draft.segments, { draft: draft.baseline, rewrite: draft.canvas }];
+  const jobs = [...state.jobs];
+  for (const pair of pairs) {
+    if (!shouldLearn(pair.draft, pair.rewrite) || jobs.some((j) => j.draftId === draftId && j.draft === pair.draft && j.rewrite === pair.rewrite)) continue;
+    jobs.push({ ...pair, id: crypto.randomUUID(), draftId, request: draft.turns.find((t) => t.role === "user")?.content ?? draft.title,
+      format: draft.format, voiceId: draft.voiceId, status: "pending" });
+  }
+  return { ...state, jobs, drafts: state.drafts.map((d) => d.id === draftId ? { ...d, done: markDone || d.done } : d) };
+}
+
+export function exportName(title: string): string {
+  return (title.replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s+/g, "-").slice(0, 70) || "ghostwriter-draft") + ".md";
+}

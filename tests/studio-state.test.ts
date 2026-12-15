@@ -1,0 +1,65 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { acceptSuggestion, emptyStudio, exportName, finishDraft, parseStudio, suggestionText } from "../app/voice/_lib/studioState.ts";
+
+test("selection revision preserves all text outside the exact selected span", () => {
+  const base = "My opening. This part is wordy. My closing.";
+  const start = base.indexOf("This");
+  const end = base.indexOf(" My closing");
+  assert.equal(suggestionText({ base, text: "Tighter.", instruction: "tighten", selection: { start, end } }), "My opening. Tighter. My closing.");
+});
+
+test("agent suggestions cannot overwrite edits made while the request was running", () => {
+  const state = emptyStudio();
+  const draft = { ...state.drafts[0], canvas: "My newest manual edit", baseline: "First AI draft",
+    suggestion: { base: "Earlier text", text: "Agent revision", instruction: "revise" } };
+  assert.throws(() => acceptSuggestion(draft), /draft changed/);
+  assert.equal(draft.canvas, "My newest manual edit");
+});
+
+test("finish learns manual edits made before and after an agent revision, not the agent's own rewrite", () => {
+  let state = emptyStudio();
+  const draft = { ...state.drafts[0], canvas: "My first edit", baseline: "The first AI draft",
+    suggestion: { base: "My first edit", text: "The second AI draft", instruction: "revise" } };
+  const revised = acceptSuggestion(draft);
+  state = { ...state, drafts: [{ ...revised, canvas: "My final edit" }] };
+  const pairs: [string, string][] = [];
+  const finished = finishDraft(state, draft.id, (a, b) => { pairs.push([a, b]); return a !== b; }, true);
+  assert.deepEqual(pairs, [["The first AI draft", "My first edit"], ["The second AI draft", "My final edit"]]);
+  assert.equal(finished.jobs.length, 2);
+  assert.equal(finished.drafts[0].done, true);
+});
+
+test("Copy, Export and Done deduplicate learning across repeated clicks and restarts", () => {
+  const state = emptyStudio();
+  state.drafts[0].baseline = "AI's text";
+  state.drafts[0].canvas = "My more personal version";
+  const once = finishDraft(state, state.activeId, () => true);
+  const recovered = parseStudio(JSON.stringify(once));
+  const twice = finishDraft(recovered, state.activeId, () => true, true);
+  assert.equal(twice.jobs.length, 1);
+  assert.equal(twice.jobs[0].id, once.jobs[0].id);
+});
+
+test("minor/no-op edits never enqueue paid learning", () => {
+  const state = emptyStudio();
+  const finished = finishDraft(state, state.activeId, () => false);
+  assert.equal(finished.jobs.length, 0);
+});
+
+test("studio recovers drafts, pending suggestions, context and jobs without losing text", () => {
+  const state = emptyStudio();
+  state.drafts[0].canvas = "A draft with 日本語 and 🦋";
+  state.drafts[0].composer = "Make the ending warmer";
+  state.drafts[0].context = [{ id: "note", name: "Notes", text: "Meeting is tomorrow" }];
+  const restored = parseStudio(JSON.stringify(state));
+  assert.deepEqual(restored, state);
+  assert.throws(() => parseStudio('{"version":9}'), /kept intact/);
+  assert.throws(() => parseStudio('{"version":1,"drafts":[]}'), /kept intact/);
+});
+
+test("export names are safe, readable and don't contain path separators", () => {
+  assert.equal(exportName("../../A note: for tomorrow?"), "A-note-for-tomorrow.md");
+  assert.equal(exportName(""), "ghostwriter-draft.md");
+  assert.equal(exportName("日本語の文章"), "日本語の文章.md");
+});

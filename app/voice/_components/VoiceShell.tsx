@@ -7,6 +7,10 @@ import { DataProvider } from "../_lib/DataProvider";
 import { Atmosphere } from "./Atmosphere";
 import { MobileNavProvider } from "./MobileNav";
 import { Nav } from "./Nav";
+import { StudioProvider } from "./StudioProvider";
+import { StudioSidebar } from "./StudioSidebar";
+import { MemoryDrawer } from "./MemoryDrawer";
+import "./studio.css";
 
 export function VoiceShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();
@@ -18,10 +22,14 @@ export function VoiceShell({ children }: { children: ReactNode }) {
       {isOnboarding ? (
         children
       ) : (
-        <MobileNavProvider>
-          <Nav />
-          <main className="max-w-5xl mx-auto px-6 pb-16 relative">{children}</main>
-        </MobileNavProvider>
+        <StudioProvider>
+          <MobileNavProvider>
+            <Nav />
+            <StudioSidebar />
+            <main className={pathname?.startsWith("/voice/generate") ? "studio-main" : "studio-secondary-main"}>{children}</main>
+            <MemoryDrawer />
+          </MobileNavProvider>
+        </StudioProvider>
       )}
     </DataProvider>
   );
