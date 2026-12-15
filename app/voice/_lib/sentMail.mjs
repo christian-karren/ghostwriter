@@ -1,6 +1,8 @@
 import PostalMime from "postal-mime";
 
 const QUOTE_BLOCK = /^(?:\s*-{2,}\s*(?:Original Message|Forwarded (?:message|by))\b|\s*Begin forwarded message:\s*$)/i;
+const ATTRIBUTION = /^\s*On\s.+\bwrote:\s*$/i;
+const ATTRIBUTION_DETAIL = /<[^<>\s@]+@[^<>\s@]+>|\b(?:19|20)\d{2}\b|\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}[/-]\d{1,2}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}\b/i;
 const SIGNATURE = /^(?:--(?:\s|$)|Sent from my\b|Get Outlook for\b|This (?:e-?mail|message) (?:and any attachments|is confidential)\b)/i;
 const MBOX_SEPARATOR = /^From (?:\S+@\S+|MAILER-DAEMON|-) (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}[^\r\n]*|\d{4}-\d{2}-\d{2}[^\r\n]*)\r?$/gim;
 
@@ -19,9 +21,10 @@ export function stripSentBody(body, fromMbox = false) {
       lines.slice(i + 1, i + 6).filter((next) => /^\s*(?:Sent|Date|To|Subject):/i.test(next)).length >= 2;
     if (QUOTE_BLOCK.test(line) || outlookQuote || SIGNATURE.test(line.trim())) break;
     if (/^\s*>/.test(line) && !(fromMbox && /^>+From /.test(line))) continue;
-    const attributionLines = /^\s*On\s/i.test(line) && [1, 2, 3].find((length) =>
-      /^\s*On\s.+\bwrote:\s*$/i.test(lines.slice(i, i + length).join(" ")),
-    );
+    const attributionLines = /^\s*On\s/i.test(line) && [1, 2, 3].find((length) => {
+      const attribution = lines.slice(i, i + length).join(" ");
+      return ATTRIBUTION.test(attribution) && ATTRIBUTION_DETAIL.test(attribution);
+    });
     if (attributionLines) {
       const firstQuotedLine = lines.slice(i + attributionLines).find((next) => next.trim());
       if (!firstQuotedLine || !/^\s*>/.test(firstQuotedLine)) break;
