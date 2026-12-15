@@ -56,16 +56,16 @@ test("normalizes a standalone greeting after leading whitespace without removing
   const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nRiley" }], "self");
   for (const opening of ["Hi team. I can take the early shift", "Hi team, I can take the early shift", "Hi team I can take the early shift"]) {
     assert.equal(applyEmailIdentity("\n  " + opening + "\n\nLet me know.", identity),
-      opening + "\n\nLet me know.\n\nBest,\nRiley");
+      opening + "\n\nLet me know.");
   }
   assert.equal(applyEmailIdentity("\n  Hi Jo,\n\nI can take the early shift.", identity, "Reply to Jo."),
-    "Hey Jo!\n\nI can take the early shift.\n\nBest,\nRiley");
+    "Hey Jo!\n\nI can take the early shift.");
 });
 
 test("keeps a bare last line unless it matches the selected sender", () => {
   const identity = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nBest,\nRiley" }], "self");
   assert.equal(applyEmailIdentity("Here’s my suggestion:\n\nNew York", identity),
-    "Here’s my suggestion:\n\nNew York\n\nBest,\nRiley");
+    "Here’s my suggestion:\n\nNew York");
   assert.equal(applyEmailIdentity("I’ll send it.\n\nRiley", identity), "I’ll send it.\n\nBest,\nRiley");
 });
 
@@ -73,5 +73,12 @@ test("replaces a multi-part name after an explicit closing marker", () => {
   const identity = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nBest,\nRiley" }], "self");
   assert.equal(applyEmailIdentity("I’ll send it.\n\nBest,\nAlex Morgan Jr.", identity), "I’ll send it.\n\nBest,\nRiley");
   assert.equal(applyEmailIdentity("I’ll send it.\n\nAlex Morgan Jr.", identity),
-    "I’ll send it.\n\nAlex Morgan Jr.\n\nBest,\nRiley");
+    "I’ll send it.\n\nAlex Morgan Jr.");
+});
+
+test("does not restore a sign-off omitted from a full-email rewrite", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nBest,\nRiley" }], "self");
+  const rewrite = "I’ll send the notes tomorrow.";
+  assert.equal(applyEmailIdentity(rewrite, identity, "Shorten the email and omit the sign-off."), rewrite);
+  assert.match(emailIdentityInstruction(identity), /If a sign-off is appropriate.*Respect requests to omit the sign-off/);
 });
