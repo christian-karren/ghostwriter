@@ -209,3 +209,15 @@ test("identity directives preserve meaning across wrapped text and inline field 
   assert.equal(applyEmailIdentity(draft, source, "Do not use Cheers, Riley as the signature. Use Cheers, Riley as the signature."), draft);
   assert.equal(applyEmailIdentity(draft, source, "Use Cheers, Riley as the signature. Do not use Cheers, Riley as the signature."), "Tuesday works.\n\nBest,\nMorgan");
 });
+
+test("a longer identity cannot authorize or prohibit a shared name prefix", () => {
+  const source = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nBest,\nMorgan" }], "self");
+  const draft = "Tuesday works.\n\nCheers,\nRiley";
+  for (const identity of [source, inferEmailIdentity([], "self")]) {
+    for (const longer of ["Riley Chen", "riley chen", "Riley\nChen"]) {
+      assert.equal(applyEmailIdentity(draft, identity, `Sign off using Cheers, Riley. Do not sign off using Cheers, ${longer}.`), draft);
+      const rejected = applyEmailIdentity(draft, identity, `Do not sign off using Cheers, Riley. Sign off using Cheers, ${longer}.`);
+      assert.doesNotMatch(rejected, /Riley/);
+    }
+  }
+});

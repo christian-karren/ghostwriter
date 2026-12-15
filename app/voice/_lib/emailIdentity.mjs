@@ -129,12 +129,12 @@ function requestedIdentity(value, instruction, kind) {
   const action = kind === "greeting" ? `(?:start|begin|open)${subject}(?:${connector})?`
     : `(?:sign(?:(?:-|\\s+)?off)?${subject}(?: off)?(?:${connector})?|(?:end|finish|close)${subject}(?:${connector}|\\s*[:=]))`;
   const command = `(?:${action}|(?:use|keep)(?: the| my| this)? (?:${label})(?:${connector})?${kind === "signature" ? "|my (?:full )?name(?: is)?" : ""})`;
-  const input = instruction.split(/\r?\n/).map(normalize).join("\n");
-  const valuePattern = part.replace(/ /g, "\\s+");
-  const boundary = "(?=$|[\\s.!?;:]|['’](?!\\p{L}))";
+  const input = identityText(instruction).replace(/["“”]/g, "").split(/\r?\n/).map((line) => line.replace(/[ \t]+/g, " ").trim()).join("\n");
+  const valuePattern = part.replace(/ /g, "[\\s,!]+");
+  const boundary = "(?=$|[,!.?;:]|['’](?!\\p{L})|\\s+(?:as|of|with|using|and|but|please|only|without|for|exactly|then)\\b)";
   const patterns = [
-    `\\b${command}[\\s:=]*['’]?${valuePattern}${boundary}`,
-    `\\b(?:use|keep)\\s+['’]?${valuePattern}\\s*['’]?\\s+as (?:the |my |this )?(?:${label})\\b`,
+    `\\b${command}[\\s,:=!]*['’]?${valuePattern}${boundary}`,
+    `\\b(?:use|keep)\\s+['’]?${valuePattern}[\\s,!]*['’]?\\s+as (?:the |my |this )?(?:${label})\\b`,
     `(?:^|[.!?;\\n])\\s*(?:${label})\\s*[:=]\\s*['’]?${valuePattern}${boundary}`,
     `(?:^|[.!?;\\n])\\s*(?:${label})\\s+['’]?${valuePattern}['’]?\\s*(?=$|[.!?;\\n])`,
   ];
