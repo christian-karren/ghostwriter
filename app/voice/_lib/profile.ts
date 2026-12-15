@@ -4,6 +4,7 @@ import { generateText } from "./openai";
 import type { Sample, VoiceId, VoiceProfile } from "./types";
 import { profileRequest } from "./voicePipeline.mjs";
 import { buildScopedProfile, profileFingerprint, sampleFormat } from "./scopedVoice.mjs";
+export { isProfileStale } from "./scopedVoice.mjs";
 
 const pending = new Map<VoiceId, Promise<ScopedProfile>>();
 type ScopedProfile = Awaited<ReturnType<typeof buildScopedProfile>>;
@@ -79,16 +80,4 @@ export async function extractVoiceProfile(opts: {
     model: result.model,
     sampleFingerprint: profileFingerprint(samples),
   };
-}
-
-export function isProfileStale(profile: VoiceProfile, samples: Pick<Sample, "id" | "voiceId" | "contentHash" | "format" | "kind">[]): boolean {
-  const own = samples.filter((s) => (s.voiceId ?? "self") === "self");
-  if (profile.sampleFingerprint) return profile.sampleFingerprint !== profileFingerprint(own);
-  const currentIds = new Set(own.map((s) => s.id));
-  const profileIds = new Set(profile.sampleIds);
-  if (currentIds.size !== profileIds.size) return true;
-  for (const id of currentIds) {
-    if (!profileIds.has(id)) return true;
-  }
-  return false;
 }
