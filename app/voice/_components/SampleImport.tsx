@@ -188,7 +188,11 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
       }}>
       Drop files or browse · TXT, Markdown, PDF, EML, MBOX
       <input id={`${id}-files`} className="sr-only" type="file" multiple accept={accepted} disabled={busy}
-        onChange={(event) => { setFiles((old) => [...old, ...Array.from(event.target.files ?? [])]); event.target.value = ""; }} />
+        onChange={(event) => {
+          const selected = Array.from(event.target.files ?? []);
+          setFiles((old) => [...old, ...selected]);
+          event.target.value = "";
+        }} />
     </label>
     {files.map((file, index) => <div key={index}>{file.name} <GhostButton disabled={busy} onClick={() => setFiles((old) => old.filter((_, i) => i !== index))}>Remove</GhostButton></div>)}
     <FieldLabel htmlFor={`${id}-paste`}>Or paste writing or article URLs</FieldLabel>
