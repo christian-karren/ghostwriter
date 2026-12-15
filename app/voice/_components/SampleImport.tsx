@@ -4,7 +4,7 @@ import { useId, useRef, useState } from "react";
 import { addSample, hydrateSamples, isTauriEnv, listVoices, loadSamples } from "../_lib/storage";
 import { refreshScopedProfile } from "../_lib/profile";
 import { authorSlug, detectFormat, existingEmailBodies, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
-import { isMbox, parseSentMail, senderAddresses } from "../_lib/sentMail.mjs";
+import { hasLeadingMailHeaders, isMbox, parseSentMail, senderAddresses } from "../_lib/sentMail.mjs";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { FORMATS } from "../_lib/scopedVoice.mjs";
 import type { WritingFormat } from "../_lib/types";
@@ -12,7 +12,6 @@ import { Banner, Card, FieldLabel, GhostButton, PrimaryButton, inputClass, texta
 
 type Entry = { id: string; name: string; content: string; format: WritingFormat; sent?: boolean; sourceDate?: number };
 const accepted = ".txt,.md,.markdown,.pdf,.eml,.mbox";
-const mailHeaders = /^(?:From|To|Subject):[^\n]+\n(?:[\w-]+:|[ \t])/im;
 
 async function readUrl(url: string) {
   const response = await fetch(url, { credentials: "omit", signal: AbortSignal.timeout(12000) });
@@ -44,7 +43,8 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
   const [status, setStatus] = useState<{ error?: boolean; text: string }>();
-  const needsSender = files.some((file) => /\.(eml|mbox)$/i.test(file.name)) || isMbox(paste) || mailHeaders.test(paste);
+  const pastedMail = isMbox(paste) || hasLeadingMailHeaders(paste);
+  const needsSender = files.some((file) => /\.(eml|mbox)$/i.test(file.name)) || pastedMail;
 
   async function prepare() {
     if (running.current) return;
@@ -88,7 +88,7 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
         }
       } else {
         try {
-          if (isMbox(value) || mailHeaders.test(value)) await readMail(value);
+          if (pastedMail) await readMail(value);
           else add("Pasted writing", value);
         } catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
       }
