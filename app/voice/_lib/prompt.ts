@@ -4,6 +4,7 @@ import { readScopedProfile } from "./profile";
 import { draftingGuidance } from "./correctionMemory.mjs";
 import { boundedDraftHistory, draftExamples } from "./draftContext.mjs";
 import { MAX_SENTENCE_WORDS, setStyleEvidence, type LengthFeedback } from "./styleGuard";
+import { voicePatternRates } from "./voiceRetry.mjs";
 import { voiceExamples } from "./voicePipeline.mjs";
 import { scopedSystemPrompt } from "./scopedVoice.mjs";
 
@@ -122,6 +123,14 @@ ${sourceMaterial.trim()}`,
   return parts.join("\n\n");
 }
 
+type ScopedDraftRequest = {
+  systemPrompt: string;
+  messages: ChatTurn[];
+  temperature: number;
+  maxOutputTokens: number;
+  styleRates: ReturnType<typeof voicePatternRates>;
+};
+
 export async function buildDraftRequest(opts: {
   voiceId: VoiceId;
   format: WritingFormat;
@@ -130,14 +139,14 @@ export async function buildDraftRequest(opts: {
   history?: ChatTurn[];
   canvas?: string;
   selection?: CanvasSelection;
-}): Promise<{ systemPrompt: string; messages: ChatTurn[]; temperature: number; maxOutputTokens: number }> {
+}): Promise<ScopedDraftRequest> {
   return prepareDraftRequest(opts);
 }
 
 export async function prepareDraftRequest(opts: {
   voiceId: VoiceId; format: WritingFormat; request: string; context?: string;
   history?: ChatTurn[]; canvas?: string; selection?: CanvasSelection; heldOut?: string;
-}): Promise<{ systemPrompt: string; messages: ChatTurn[]; temperature: number; maxOutputTokens: number }> {
+}): Promise<ScopedDraftRequest> {
   const { voiceId, format, request, context, history = [], canvas = "", selection } = opts;
   if (selection && (!Number.isInteger(selection.start) || !Number.isInteger(selection.end) ||
     selection.start < 0 || selection.end > canvas.length || selection.start >= selection.end)) {
@@ -153,7 +162,9 @@ export async function prepareDraftRequest(opts: {
   const overlapsTraining = samples.some((s) => overlaps(s.content));
   const scoped = overlapsTraining ? undefined : readScopedProfile(voiceId, samples);
   const examples = draftExamples(samples.filter((s) => !overlaps(s.content)), format);
-  if (!heldOut) setStyleEvidence(voiceId, format, [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))]);
+  const evidence = [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))];
+  if (!heldOut) setStyleEvidence(voiceId, format, evidence);
+  const styleRates = voicePatternRates(evidence);
   const { guidance, lessons } = draftingGuidance(corrections, { voiceId, format, heldOut });
   const systemPrompt = scopedSystemPrompt({
     format, query: [request, selection?.instruction, context?.slice(0, 2000)].join(" "),
@@ -170,6 +181,7 @@ export async function prepareDraftRequest(opts: {
   ].filter(Boolean).join("\n\n");
   return {
     systemPrompt,
+    styleRates,
     messages: [...boundedDraftHistory(history), { role: "user", content: userPrompt }],
     temperature: settings.temperature,
     maxOutputTokens: selection ? 2048 : format === "blog" ? 8192 : 2048,
