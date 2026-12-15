@@ -58,8 +58,12 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
       }));
     };
     const readMail = async (raw: string | Uint8Array) => {
-      const messages = await parseSentMail(raw, senderAddresses(sender));
-      if (!messages.length) throw new Error("No messages matched the sending address.");
+      const saved = voice === "new" ? [] : await hydrateSamples((await loadSamples())
+        .filter((sample) => (sample.voiceId ?? "self") === voice));
+      const existing = new Set([...saved, ...entries.filter((item) => item.sent), ...items.filter((item) => item.sent)]
+        .map((item) => item.content.trim()));
+      const messages = await parseSentMail(raw, senderAddresses(sender), { existing });
+      if (!messages.length) throw new Error("No new messages matched the sending address.");
       for (const message of messages) add(message.name, message.content, true, undefined, message.sourceDate);
     };
     for (const file of files) {
