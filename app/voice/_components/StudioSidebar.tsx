@@ -78,6 +78,7 @@ export function StudioSidebar() {
         </details>}</>}
         {error && <p role="alert" className="studio-error">{error}</p>}
       </div>
+      <div className="studio-sidebar-bottom studio-mobile-settings"><Link href="/voice/settings" onClick={closeHistory}>Settings</Link></div>
     </aside>
   </>;
 }
