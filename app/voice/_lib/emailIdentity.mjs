@@ -6,26 +6,31 @@ const SLOT = /^(?:(?:your|my|their|our|the|client(?:['’]s)?|recipient(?:['’]
 const PLACEHOLDER = /\[([^\[\]\n]+)\](?!\(|\[|:)|<([^<>\n]+)>|\{\{([^{}\n]+)\}\}|\{([^{}\n]+)\}/g;
 export const NO_PLACEHOLDERS = "Never output placeholder fields (for example [Your Name], [Company], [Date], or [insert details]). Omit missing information or write around it. Do not copy placeholders from the examples.";
 
+/** @param {RegExpMatchArray} match */
+function placeholderLabel([, square, angle, template, brace]) {
+  return (square ?? angle ?? template ?? brace).replace(/[_-]/g, " ").trim();
+}
+
 /** @param {string} text */
-export function stripDraftPlaceholders(text) {
-  const cleaned = text.split("\n").map((line) => {
-    const next = line.replace(PLACEHOLDER, (match, square, angle, template, brace) => {
-      const label = String(square ?? angle ?? template ?? brace).replace(/[_-]/g, " ").trim();
-      return template || SLOT.test(label) || /^(?:insert|enter|fill in|add)\s+\S/i.test(label) ? "" : match;
-    });
-    return next === line ? line : next.replace(/[ \t]+(?=[,.;:!?])/g, "").trimEnd();
-  }).join("\n");
-  return cleaned === text ? text : cleaned.replace(/\n{3,}/g, "\n\n").trim();
+export function hasDraftPlaceholder(text) {
+  return [...text.matchAll(PLACEHOLDER)].some((match) =>
+    match[3] || SLOT.test(placeholderLabel(match)) || /^(?:insert|enter|fill in|add)\s+\S/i.test(placeholderLabel(match)));
 }
 
 /** @param {string} line */
 const isName = (line) => NAME.test(line) && !NOT_NAME.test(line) && !CLOSE.test(line);
 
-/** @param {string} text */
-function closingLines(text) {
+/** @param {string} text @param {boolean} [allowPlaceholder] */
+function closingLines(text, allowPlaceholder = false) {
   const lines = text.trimEnd().split(/\r?\n/);
   const last = lines.at(-1)?.trim() ?? "";
   const previous = lines.at(-2)?.trim() ?? "";
+  if (allowPlaceholder && lines.length > 1 && (CLOSE.test(previous) || !previous)) {
+    const [slot] = last.matchAll(PLACEHOLDER);
+    if (slot?.[0] === last && /^(?:(?:insert|enter|add)\s+)?(?:(?:your|my|sender(?:['’]s)?)\s+)?(?:(?:first|last|full)\s+)?name$/i.test(placeholderLabel(slot))) {
+      return { body: lines.slice(0, CLOSE.test(previous) ? -2 : -1).join("\n"), close: "", name: "" };
+    }
+  }
   if (lines.length > 1 && isName(last) && (CLOSE.test(previous) || !previous)) {
     return { body: lines.slice(0, CLOSE.test(previous) ? -2 : -1).join("\n"), close: CLOSE.test(previous) ? previous : "", name: last };
   }
@@ -49,7 +54,7 @@ export function inferEmailIdentity(samples, voiceId) {
   const greetings = own.flatMap((text) => {
     const first = text.split(/\r?\n/, 1)[0].trim();
     const match = GREETING.exec(first);
-    if (!match || (match[2] && stripDraftPlaceholders(match[2]) !== match[2])) return [];
+    if (!match || (match[2] && hasDraftPlaceholder(match[2]))) return [];
     return [{ word: match[1], punctuation: match[3] ?? "", bare: !match[2] }];
   });
   const chosen = preferred(greetings.map(({ word }) => word.toLowerCase()))?.[0];
@@ -82,11 +87,12 @@ export function applyEmailIdentity(text, { greeting, signature }, userInput = ""
   if (match) {
     lines.shift();
     const name = match[2]?.trim();
-    const supplied = name && new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(userInput);
+    const supplied = name && !hasDraftPlaceholder(name) &&
+      new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(userInput);
     if (greeting && (supplied || greeting.bare)) {
       lines.unshift(greeting.word + (supplied ? " " + name : "") + greeting.punctuation);
     }
   }
-  const body = closingLines(lines.join("\n").trim()).body.trim();
+  const body = closingLines(lines.join("\n").trim(), true).body.trim();
   return body && signature ? body + "\n\n" + signature : body;
 }
