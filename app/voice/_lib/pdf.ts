@@ -34,6 +34,5 @@ export async function extractPdfText(file: File): Promise<string> {
 }
 
 export function isPdfFile(file: File): boolean {
-  if (file.type === "application/pdf") return true;
-  return /\.pdf$/i.test(file.name);
+  return file.type === "application/pdf" || /\.pdf$/i.test(file.name);
 }
