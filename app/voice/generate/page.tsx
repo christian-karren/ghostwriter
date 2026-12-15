@@ -12,7 +12,7 @@ import {
   textareaClass,
 } from "../_components/ui";
 import { useMobileNav } from "../_components/MobileNav";
-import { DEFAULT_MODEL, generateText } from "../_lib/gemini";
+import { generateText } from "../_lib/openai";
 import {
   buildRetryPrompt,
   buildSystemPrompt,
@@ -29,6 +29,7 @@ import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import {
   checkLength,
   findViolations,
+  flaggedPhrases,
   parseTargetWordCount,
   scrubDashes,
   scrubMarkdown,
@@ -67,7 +68,7 @@ type OverlaySource =
 
 const LOW_SAMPLE_WORDS = 300;
 const TRUNCATION_REASONS = new Set(["MAX_TOKENS", "LENGTH"]);
-const MAX_ATTEMPTS = 5;
+const MAX_ATTEMPTS = 2;
 
 const PROMPT_PLACEHOLDERS = [
   "Write an essay about Moby Dick…",
@@ -82,6 +83,8 @@ type Attempt = {
   violations: Violation[];
   length: LengthFeedback | null;
   finishReason: string;
+  model: string;
+  flagged: string[];
 };
 
 function attemptScore(a: Attempt): number {
@@ -260,13 +263,6 @@ export default function GeneratePage() {
   }
 
   async function handleGenerate() {
-    if (!settings.apiKey) {
-      setStatus({
-        state: "error",
-        message: "No Gemini API key. Add one in Settings.",
-      });
-      return;
-    }
     if (!request.trim()) {
       setStatus({ state: "error", message: "Tell the model what to write." });
       return;
@@ -302,13 +298,14 @@ export default function GeneratePage() {
       ): Promise<Attempt> {
         setStatus({ state: "generating", attempt });
         const result = await generateText({
-          apiKey: settings.apiKey,
+          operation: attempt === 1 ? "draft" : "rewrite",
+          maxOutputTokens: 8192,
           systemPrompt,
           userPrompt: promptText,
           temperature: settings.temperature,
         });
         const scrubbed = scrubMarkdown(scrubDashes(result.text));
-        const violations = findViolations(scrubbed);
+        const violations = findViolations(result.text);
         const length = target ? checkLength(scrubbed, target) : null;
         return {
           text: result.text,
@@ -316,6 +313,8 @@ export default function GeneratePage() {
           violations,
           length,
           finishReason: result.finishReason,
+          model: result.model,
+          flagged: flaggedPhrases(result.text),
         };
       }
 
@@ -348,6 +347,7 @@ export default function GeneratePage() {
       const finalText = best.scrubbed;
       const attemptsUsed = allAttempts.length;
       const truncated = TRUNCATION_REASONS.has(best.finishReason);
+      const flagged = [...new Set(allAttempts.flatMap((attempt) => attempt.flagged))];
 
       let archivedId: string | null = null;
       try {
@@ -367,12 +367,13 @@ export default function GeneratePage() {
               : undefined,
           finalText,
           meta: {
-            model: DEFAULT_MODEL,
+            model: best.model,
             temperature: settings.temperature,
             finishReason: best.finishReason,
             ms: elapsed,
             accepted: false,
             retried: allAttempts.length > 1,
+            flaggedPhrases: flagged,
           },
         });
       } catch (err) {
@@ -385,6 +386,7 @@ export default function GeneratePage() {
         output: finalText,
         attemptsUsed,
         truncated,
+        flaggedPhrases: flagged,
         finishedAt: Date.now(),
       };
       setLastDraft(draft);
@@ -417,13 +419,6 @@ export default function GeneratePage() {
 
   async function submitRewrite() {
     if (!overlaySource) return;
-    if (!settings.apiKey) {
-      setRewriteStatus({
-        state: "error",
-        message: "No Gemini API key. Add one in Settings.",
-      });
-      return;
-    }
     const originalRequest =
       overlaySource.kind === "latest"
         ? overlaySource.draft.request
@@ -446,7 +441,6 @@ export default function GeneratePage() {
     setRewriteStatus({ state: "submitting" });
     try {
       const { correction } = await recordCorrection({
-        apiKey: settings.apiKey,
         request: originalRequest,
         draft: originalDraft,
         rewrite: rewriteText,
@@ -484,7 +478,6 @@ export default function GeneratePage() {
     }
   }
 
-  const hasKey = settings.apiKey.length > 0;
   const hasSamples = samples.length > 0;
   const totalSampleWords = samples.reduce((acc, s) => acc + s.wordCount, 0);
   const lowSampleVolume = hasSamples && totalSampleWords < LOW_SAMPLE_WORDS;
@@ -514,21 +507,7 @@ export default function GeneratePage() {
           </header>
 
           <div className="space-y-3">
-            {!hasKey && (
-              <Banner tone="error">
-                <span>
-                  You need a Gemini API key first.{" "}
-                  <Link
-                    href="/voice/settings"
-                    className="font-medium underline underline-offset-4"
-                  >
-                    Add one in Settings
-                  </Link>
-                  .
-                </span>
-              </Banner>
-            )}
-            {hasKey && !hasSamples && (
+            {!hasSamples && (
               <Banner tone="warn">
                 <span>
                   No writing samples yet. The model will fall back to a plain voice.{" "}
@@ -627,7 +606,7 @@ export default function GeneratePage() {
 
               <AccentButton
                 onClick={handleGenerate}
-                disabled={isWorking || !hasKey || !request.trim()}
+                disabled={isWorking || !request.trim()}
                 className="flex-1 md:flex-initial whitespace-nowrap !px-3 md:!px-5 !py-2 md:!py-2.5 !text-[13.5px] md:!text-[14px]"
               >
                 {status.state === "generating" && (
@@ -863,6 +842,9 @@ function OutputOverlay({
           : 1
         : 0;
   const wordCount = countWords(text);
+  const flagged = source?.kind === "latest"
+    ? source.draft.flaggedPhrases
+    : source?.generation.meta?.flaggedPhrases ?? [];
 
   useEffect(() => {
     function onKey(e: KeyboardEvent) {
@@ -912,6 +894,10 @@ function OutputOverlay({
           <article className="font-serif text-[18px] leading-[1.75] whitespace-pre-wrap text-ink">
             {text}
           </article>
+        )}
+
+        {!loading && flagged.length > 0 && (
+          <Banner tone="info">Flagged as AI-sounding: {flagged.map((phrase) => `“${phrase}”`).join(", ")}</Banner>
         )}
 
         {!loading && text && (

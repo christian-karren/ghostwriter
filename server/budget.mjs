@@ -1,0 +1,71 @@
+import { readFileSync, renameSync, writeFileSync } from "node:fs";
+
+export function tokenCost(usage, rates) {
+  return (usage.input * rates.input + usage.output * rates.output) / 1_000_000;
+}
+
+export function estimateUsage(request) {
+  return {
+    input: Buffer.byteLength(request.systemPrompt) + Buffer.byteLength(request.userPrompt) + 128,
+    output: request.maxOutputTokens,
+  };
+}
+
+export function createBudget({ dailyRequests, dailyTokens, maxSpend, rates, path, now = Date.now }) {
+  let state = { spent: 0, day: "", users: {} };
+  if (path) {
+    try {
+      state = JSON.parse(readFileSync(path, "utf8"));
+      if (!Number.isFinite(state.spent) || state.spent < 0 || !state.users || typeof state.day !== "string") {
+        throw new Error("Invalid proxy usage ledger.");
+      }
+    } catch (error) {
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+
+  function save(next) {
+    if (path) {
+      writeFileSync(`${path}.tmp`, JSON.stringify(next), { mode: 0o600 });
+      renameSync(`${path}.tmp`, path);
+    }
+    state = next;
+  }
+
+  function reserve(identities, estimated) {
+    const day = new Date(now()).toISOString().slice(0, 10);
+    const users = day === state.day ? { ...state.users } : {};
+    const keys = [...new Set(identities)];
+    const tokens = estimated.input + estimated.output;
+    const cost = tokenCost(estimated, rates);
+    if (state.spent + cost > maxSpend) return { error: "The server's OpenAI spend limit has been reached." };
+    for (const key of keys) {
+      const count = users[key] ?? { requests: 0, tokens: 0 };
+      if (count.requests + 1 > dailyRequests || count.tokens + tokens > dailyTokens) {
+        return { error: "Your daily Ghostwriter limit has been reached. Try again tomorrow (UTC)." };
+      }
+      users[key] = { requests: count.requests + 1, tokens: count.tokens + tokens };
+    }
+    save({ day, users, spent: state.spent + cost });
+
+    let settled = false;
+    return {
+      settle(actual) {
+        if (settled) throw new Error("Usage already settled.");
+        const users = { ...state.users };
+        if (state.day === day) {
+          for (const key of keys) {
+            const count = users[key];
+            users[key] = { ...count, tokens: count.tokens - tokens + actual.input + actual.output };
+          }
+        }
+        const actualCost = tokenCost(actual, rates);
+        save({ ...state, users, spent: Math.max(0, state.spent - cost + actualCost) });
+        settled = true;
+        return { cost: actualCost, total: state.spent };
+      },
+    };
+  }
+
+  return { reserve };
+}

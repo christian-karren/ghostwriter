@@ -2,6 +2,7 @@
 
 import type {
   ArchiveGenerationInput,
+  ArchivedGenerationMeta,
   Correction,
   CorrectionsLog,
   GenerationFull,
@@ -16,7 +17,7 @@ import { countWords } from "../words";
 
 /*
  * Web storage backend. localStorage for small JSON state (settings, profile,
- * corrections digest, api key). IndexedDB for samples and generation archives,
+ * corrections digest). IndexedDB for samples and generation archives,
  * since they can grow large.
  */
 
@@ -30,7 +31,6 @@ const STORE_SAMPLES = "samples";
 const STORE_GENERATIONS = "generations";
 
 const DEFAULT_SETTINGS: Settings = {
-  apiKey: "",
   temperature: 0.7,
   onboardingComplete: false,
 };
@@ -258,7 +258,7 @@ type StoredSettings = {
 
 export async function loadSettings(): Promise<Settings> {
   const base = lsGet<StoredSettings>(LS_SETTINGS);
-  const apiKey = lsGet<string>(LS_APIKEY);
+  lsRemove(LS_APIKEY);
   return {
     ...DEFAULT_SETTINGS,
     temperature:
@@ -266,7 +266,6 @@ export async function loadSettings(): Promise<Settings> {
         ? base.temperature
         : DEFAULT_SETTINGS.temperature,
     onboardingComplete: base?.onboardingComplete ?? false,
-    apiKey: typeof apiKey === "string" ? apiKey : "",
   };
 }
 
@@ -275,11 +274,6 @@ export async function saveSettings(s: Settings): Promise<void> {
     temperature: s.temperature,
     onboardingComplete: s.onboardingComplete,
   });
-  if (s.apiKey) {
-    lsSet(LS_APIKEY, s.apiKey);
-  } else {
-    lsRemove(LS_APIKEY);
-  }
 }
 
 /* === profile === */
@@ -397,14 +391,7 @@ type StoredGeneration = {
   draftV1: string;
   draftV2: string | null;
   finalText: string;
-  meta: {
-    model: string;
-    temperature: number;
-    finishReason: string;
-    ms: number;
-    accepted: boolean;
-    retried: boolean;
-  };
+  meta: ArchivedGenerationMeta;
 };
 
 function isoDirname(timestamp: number, request: string): string {

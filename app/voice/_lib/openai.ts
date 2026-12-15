@@ -1,0 +1,49 @@
+"use client";
+
+const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
+const DEVICE_KEY = "gw.device.v1";
+
+type GenerateOptions = {
+  operation?: "draft" | "profile" | "rewrite";
+  systemPrompt: string;
+  userPrompt: string;
+  temperature?: number;
+  maxOutputTokens?: number;
+};
+
+export type GenerateResult = {
+  text: string;
+  finishReason: string;
+  model: string;
+};
+
+function deviceId() {
+  try {
+    const existing = localStorage.getItem(DEVICE_KEY);
+    if (existing) return existing;
+    const id = crypto.randomUUID();
+    localStorage.setItem(DEVICE_KEY, id);
+    return id;
+  } catch {
+    return null;
+  }
+}
+
+export async function generateText({ operation = "draft", ...request }: GenerateOptions): Promise<GenerateResult> {
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const device = deviceId();
+  if (device) headers["X-Ghostwriter-Device"] = device;
+
+  const response = await fetch(`${BASE_URL}/${operation}`, {
+    method: "POST",
+    headers,
+    body: JSON.stringify(request),
+  }).catch(() => {
+    throw new Error("Could not reach the Ghostwriter proxy. Check that it is running.");
+  });
+  const result = await response.json().catch(() => null);
+  if (!response.ok || !result?.text) {
+    throw new Error(result?.error || `Ghostwriter proxy returned HTTP ${response.status}.`);
+  }
+  return result;
+}

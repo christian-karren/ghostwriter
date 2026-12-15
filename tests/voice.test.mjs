@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import { arrangeReplies, fooled, foolRate } from "../app/voice/_lib/blind.mjs";
+import { parseSentMail, senderAddresses, stripSentBody } from "../app/voice/_lib/sentMail.mjs";
+import { flaggedPhrases } from "../app/voice/_lib/slop.mjs";
+import { draftReply, profileRequest, replySystemPrompt } from "../app/voice/_lib/voicePipeline.mjs";
+
+test("imports only the sender's authored text from MBOX", async () => {
+  const separator = "From nobody@example.com Sat Jan  1 12:00:00 2025\n";
+  const message = (sender, subject, text) => `From: Writer <${sender}>\nSubject: ${subject}\n\n${text}\n`;
+  const mbox = [
+    message("other@example.com", "Incoming", "Never a sample"),
+    message("me@example.com", "Re: plans", "yep, works\n\nOn Monday another person\nwrote:\n> incoming text"),
+    message("alias@example.com", "Quick note", "see you there\n\n-- \nA signature"),
+    message("me@example.com", "Duplicate", "yep, works"),
+  ].map((entry) => separator + entry).join("");
+  assert.deepEqual(await parseSentMail(mbox, senderAddresses("ME@example.com; alias@example.com")), [
+    { name: "Re: plans", content: "yep, works" },
+    { name: "Quick note", content: "see you there" },
+  ]);
+  await assert.rejects(parseSentMail(mbox, new Set()), /sending email/);
+});
+
+test("decodes MIME, drops HTML quote and signature markers, and strips pasted Outlook replies", async () => {
+  const eml = "Subject: =?UTF-8?Q?Happy_caf=C3=A9?=\r\nFrom: me@example.com\r\nContent-Type: text/html; charset=UTF-8\r\nContent-Transfer-Encoding: quoted-printable\r\n\r\n<p>Sounds good &amp; thanks</p><div class=3D\"gmail_signature\">A signature</div><blockquote>Incoming</blockquote>";
+  assert.deepEqual(await parseSentMail(eml, senderAddresses("me@example.com")), [
+    { name: "Happy café", content: "Sounds good & thanks" },
+  ]);
+  assert.equal(stripSentBody("Thanks!\n\nFrom: Other\nSent: Monday\nTo: Me\nSubject: Lunch\nDetails"), "Thanks!");
+  assert.equal(stripSentBody("nice\n\nSent from my iPhone"), "nice");
+});
+
+test("flags phrase spans, em dashes and stock triplets without partial-word matches", () => {
+  assert.deepEqual(
+    flaggedPhrases("I hope this finds you well. Please don’t hesitate to delve into it — clear, concise, and actionable. Let's circle back."),
+    ["I hope this finds you well", "Please don’t hesitate to", "delve into", "—", "clear, concise, and actionable", "circle back"],
+  );
+  assert.deepEqual(flaggedPhrases("Meet me at Delver’s Cafe. Want tea and cake?"), []);
+});
+
+test("reply pipeline uses sent exemplars and makes one targeted rewrite", async () => {
+  const samples = [{ content: "Normal sample" }, { content: "hey there", kind: "sent" }];
+  assert.deepEqual(JSON.parse(profileRequest(samples).userPrompt), ["hey there", "Normal sample"]);
+  const calls = [];
+  const clean = "hey, can do";
+  const result = await draftReply({
+    incoming: "Can you take a look?",
+    systemPrompt: replySystemPrompt(samples),
+    temperature: 0.7,
+  }, async (request) => {
+    calls.push(request);
+    return { text: request.operation === "draft" ? "I wanted to reach out." : clean };
+  });
+  assert.deepEqual(calls.map(({ operation }) => operation), ["draft", "rewrite"]);
+  assert.match(calls[1].userPrompt, /I wanted to reach out/);
+  assert.deepEqual(result, { text: clean, flagged: ["I wanted to reach out"] });
+});
+
+test("blind comparisons can put the real answer on either side and record uncertainty as fooled", () => {
+  assert.deepEqual(arrangeReplies("mine", "draft", false), { A: "draft", B: "mine", real: "B" });
+  assert.equal(arrangeReplies("mine", "draft", true).A, "mine");
+  const results = [{ choice: "A", real: "A" }, { choice: "A", real: "B" }, { choice: "unsure", real: "B" }];
+  assert.deepEqual(results.map(fooled), [false, true, true]);
+  assert.equal(foolRate(results), 67);
+});
