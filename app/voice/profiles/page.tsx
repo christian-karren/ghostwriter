@@ -49,7 +49,10 @@ function Profiles() {
   return <>
     <header className="profiles-heading"><div><h1>Voice profiles</h1>
       <p>Manage the writing each voice draws from.</p></div>
-      <Link className="profiles-button" href={path + "?new=1"}>New author profile</Link>
+      <div className="profiles-actions">
+        <Link className="profiles-button profiles-quiet" href="/voice/blind-test">Blind Test</Link>
+        <Link className="profiles-button" href={path + "?new=1"}>New author profile</Link>
+      </div>
     </header>
     {voiceId && <p className="profiles-empty" role="status">That profile has no saved sources or could not be found.</p>}
     <ul className="profiles-list">
