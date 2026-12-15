@@ -23,6 +23,8 @@ export function stripSentBody(body) {
       /^\s*On\s.+\bwrote:\s*$/i.test(lines.slice(i, i + length).join(" ")),
     );
     if (attributionLines) {
+      const firstQuotedLine = lines.slice(i + attributionLines).find((next) => next.trim());
+      if (!firstQuotedLine || !/^\s*>/.test(firstQuotedLine)) break;
       i += attributionLines - 1;
       continue;
     }
