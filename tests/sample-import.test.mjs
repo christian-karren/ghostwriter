@@ -51,11 +51,15 @@ test("URL article extraction includes nested quote and list prose exactly once",
     parentElement: { closest: (selector) => selector === "li, blockquote" ? parent : null },
   });
   const quote = block("blockquote", "The customer said yes.Then she called back.");
-  quote.childNodes = [block("p", "The customer said yes.", quote), block("p", "Then she called back.", quote)];
+  quote.childNodes = [block("p", "The customer said yes.", quote),
+    { nodeType: 8, textContent: "Editorial comment, not prose." },
+    block("p", "Then she called back.", quote)];
   const list = block("li", "First item.More detail.");
-  list.childNodes = [block("p", "First item.", list), block("p", "More detail.", list)];
+  const detail = block("p", "More detail.", list);
+  detail.childNodes.unshift({ nodeType: 8, textContent: "CMS marker" });
+  list.childNodes = [block("p", "First item.", list), detail];
   const outside = {};
-  const blocks = [block("p", "Intro.", outside), quote, ...quote.childNodes, list,
+  const blocks = [block("p", "Intro.", outside), quote, ...quote.childNodes.filter((node) => node.nodeType === 1), list,
     ...list.childNodes, block("p", "Conclusion.")];
   const article = {
     querySelectorAll: () => blocks,

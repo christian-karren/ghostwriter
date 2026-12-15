@@ -4,6 +4,7 @@ const ARTICLE_BLOCK = "p, h2, h3, li, blockquote";
 
 /** @param {Node} node */
 function articleBlockText(node) {
+  if (node.nodeType === 8) return "";
   if (node.nodeType !== 1) return node.textContent ?? "";
   const element = /** @type {Element} */ (node);
   const text = Array.from(element.childNodes, articleBlockText).join("");
