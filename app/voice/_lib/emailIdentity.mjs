@@ -78,7 +78,7 @@ export function inferEmailIdentity(samples, voiceId) {
 export function emailIdentityInstruction({ greeting, signature }) {
   return [
     greeting ? `Use the selected voice's greeting register: ${JSON.stringify(greeting.word + greeting.punctuation)}. ${greeting.bare ? "A bare greeting is acceptable." : "Use it only with a recipient name explicitly supplied for this email."}` : "Start directly, without a greeting.",
-    signature ? `Use only this exact sign-off from the selected voice: ${JSON.stringify(signature)}.` : "Omit the sign-off and sender name.",
+    signature ? `If a sign-off is appropriate, use only this exact sign-off from the selected voice: ${JSON.stringify(signature)}. Respect requests to omit the sign-off.` : "Omit the sign-off and sender name.",
     "Never infer a recipient name from the writing examples or invent an identity.",
   ].join(" ");
 }
@@ -96,6 +96,8 @@ export function applyEmailIdentity(text, { greeting, signature }, userInput = ""
       lines.unshift(greeting.word + (supplied ? " " + name : "") + greeting.punctuation);
     }
   }
-  const body = closingLines(lines.join("\n").trim(), signature.split("\n").at(-1) ?? "").body.trim();
-  return body && signature ? body + "\n\n" + signature : body;
+  const draft = lines.join("\n").trim();
+  const ending = closingLines(draft, signature.split("\n").at(-1) ?? "");
+  const body = ending.body.trim();
+  return body && signature && ending.body !== draft ? body + "\n\n" + signature : body;
 }
