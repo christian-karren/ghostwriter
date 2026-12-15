@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptSuggestion, emptyStudio, exportName, finishDraft, newDraft, parseStudio, removeDraft, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+import { acceptSuggestion, emptyStudio, exportName, finishDraft, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
 
 test("deleting a draft frees its stored text and jobs without losing another draft", () => {
   let state = emptyStudio();
@@ -30,11 +30,21 @@ test("starters keep typed context and select matching voice evidence format", ()
   const draft = emptyStudio().drafts[0];
   const notes = "  Launch tomorrow.\nPlease mention the new search.\n";
   const post = withStarter({ ...draft, composer: notes }, "tweet", "Make a short post");
-  assert.equal(post.composer, notes);
+  assert.equal(post.composer, `Make a short post:\n\n${notes}`);
   assert.equal(post.format, "tweet");
   const blog = withStarter(draft, "blog", "Find the story");
   assert.equal(blog.composer, "Find the story:\n\n");
   assert.equal(blog.format, "blog");
+});
+
+test("switching starters replaces the previous instruction but keeps notes", () => {
+  const draft = { ...emptyStudio().drafts[0], composer: "Launch tomorrow.\nNo jargon, please." };
+  const [email, post] = STUDIO_STARTERS;
+  const first = withStarter(draft, email.format, email.instruction);
+  const second = withStarter(first, post.format, post.instruction);
+  assert.equal(second.composer, `${post.instruction}:\n\n${draft.composer}`);
+  assert.equal(second.format, "tweet");
+  assert.equal(withStarter(second, post.format, post.instruction).composer, second.composer);
 });
 
 test("selection revision preserves all text outside the exact selected span", () => {

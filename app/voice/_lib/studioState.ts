@@ -54,9 +54,17 @@ export function emptyStudio(): StudioState {
   return { version: 1, activeId: draft.id, drafts: [draft], jobs: [] };
 }
 
-/** Starters select a writing format without replacing someone's context dump. */
+export const STUDIO_STARTERS: { format: WritingFormat; instruction: string }[] = [
+  { format: "email", instruction: "Turn these messy notes into an email" },
+  { format: "tweet", instruction: "Help me make a point in a short post" },
+  { format: "blog", instruction: "Find the story in these ideas" },
+];
+
+/** Replace only our known starter prefix, never the writer's notes after it. */
 export function withStarter(draft: StudioDraft, format: WritingFormat, instruction: string): StudioDraft {
-  return { ...draft, format, composer: draft.composer.trim() ? draft.composer : `${instruction}:\n\n`, updatedAt: Date.now() };
+  const previous = STUDIO_STARTERS.find((starter) => draft.composer.startsWith(`${starter.instruction}:\n\n`));
+  const notes = previous ? draft.composer.slice(previous.instruction.length + 3) : draft.composer;
+  return { ...draft, format, composer: `${instruction}:\n\n${notes}`, updatedAt: Date.now() };
 }
 
 /** Explicit deletion also frees the duplicate text held by that draft's jobs. */
