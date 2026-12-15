@@ -62,6 +62,11 @@ test("removes quoted lines and attribution without losing inline or bottom-poste
   assert.equal(stripSentBody("On Monday, Other wrote:\n> What time?\nTuesday works."), "Tuesday works.");
 });
 
+test("drops the unmarked thread after a Gmail top-post attribution", () => {
+  assert.equal(stripSentBody("My reply\n\nOn Tuesday, Alex wrote:\n\nYour old message"), "My reply");
+  assert.equal(stripSentBody("My reply\nOn Tuesday, Alex\nwrote:\nYour old message"), "My reply");
+});
+
 test("flags phrase spans, em dashes and stock triplets without partial-word matches", () => {
   assert.deepEqual(
     flaggedPhrases("I hope this finds you well. Please don’t hesitate to delve into it — clear, concise, and actionable. Let's circle back."),
