@@ -156,6 +156,18 @@ test("oversized Unicode context gets actionable non-retry advice without consumi
   assert.equal(ipCapped.calls.length, 0);
 });
 
+test("an exhausted IP cannot hide an oversized installation request", async () => {
+  const s = setup({ GW_IP_DAILY_REQUESTS: "1" });
+  assert.equal((await s.ledger.fetch(request())).status, 200);
+  const before = structuredClone([...s.storage.values]);
+  const input = { ...payload, userPrompt: "日".repeat(34_000), maxOutputTokens: 2048 };
+  const rejected = await s.ledger.fetch(request("draft", input));
+  assert.equal(rejected.status, 413);
+  assert.match((await rejected.json()).error, /Shorten the context/);
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual([...s.storage.values], before);
+});
+
 test("default hosted allowance admits a four-exemplar blog and ten-article profile analysis", async () => {
   const s = setup();
   const samples = Array.from({ length: 10 }, (_, index) => ({ id: String(index), format: "blog", content: String(index) + " A concrete example makes an argument legible.".repeat(100) }));

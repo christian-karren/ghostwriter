@@ -76,6 +76,9 @@ export class QuotaLedger {
     const day = new Date(now).toISOString().slice(0, 10);
     const keys = [...new Set(identities)].map((identity) => `quota:${day}:${identity}`);
     const tokens = usage.input + usage.output;
+    if (keys.some((key) => tokens > (key.includes(":ip:") ? config.ipTokens : config.tokens))) {
+      return { status: 413, error: "This request is larger than your Ghostwriter token allowance. Shorten the context or use fewer writing samples." };
+    }
     const charge = cost(usage);
     const id = `reservation:${crypto.randomUUID()}`;
     return this.storage.transaction(async (txn) => {
@@ -87,9 +90,6 @@ export class QuotaLedger {
       for (const key of keys) {
         const count = data.get(key) ?? { requests: 0, tokens: 0 };
         const ip = key.includes(":ip:");
-        if (tokens > (ip ? config.ipTokens : config.tokens)) {
-          return { status: 413, error: "This request is larger than your Ghostwriter token allowance. Shorten the context or use fewer writing samples." };
-        }
         if (count.requests + 1 > (ip ? config.ipRequests : config.requests) ||
           count.tokens + tokens > (ip ? config.ipTokens : config.tokens)) {
           return { error: "Your daily Ghostwriter limit has been reached. Try again tomorrow (UTC)." };
