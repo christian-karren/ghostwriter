@@ -1,4 +1,4 @@
-const GREETING = /^(hi|hey|hello|dear)(?:[ \t]+([^\n,!]{1,50}))?([,!])?$/i;
+const GREETING = /^(hi|hey|hello|dear)(?:[ \t]+([^\n.,!?;:]{1,50})(?=[,!]$))?([,!])?$/i;
 const CLOSE = /^(?:thanks(?: again)?|thank you|best(?: regards| wishes)?|kind regards|regards|cheers|sincerely|take care|talk soon|warmly|respectfully)(?:[,!])?$/i;
 const NAME = /^\p{Lu}[\p{L}'’.-]{1,24}(?:[ \t]+\p{Lu}[\p{L}'’.-]{1,24})?$/u;
 const NOT_NAME = /^(?:yes|no|ok(?:ay)?|perfect|great|agreed|absolutely|hello|hi|hey|thanks|thank you|all good|sounds good|i|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i;
@@ -95,7 +95,7 @@ export function emailIdentityInstruction({ greeting, signature }) {
 
 /** @param {string} text @param {ReturnType<typeof inferEmailIdentity>} identity @param {string} [userInput] */
 export function applyEmailIdentity(text, { greeting, signature }, userInput = "") {
-  const lines = text.split(/\r?\n/);
+  const lines = text.trimStart().split(/\r?\n/);
   const match = GREETING.exec(lines[0]?.trim() ?? "");
   if (match) {
     lines.shift();

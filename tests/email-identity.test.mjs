@@ -51,3 +51,13 @@ test("placeholder checks preserve code examples while still checking surrounding
   assert.equal(hasDraftPlaceholder("Use the [Company](https://example.test) link and [1] citation."), false);
   assert.equal(hasDraftPlaceholder("Contact {{insert_name}}."), true);
 });
+
+test("normalizes a standalone greeting after leading whitespace without removing opening prose", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nRiley" }], "self");
+  for (const opening of ["Hi team. I can take the early shift", "Hi team, I can take the early shift", "Hi team I can take the early shift"]) {
+    assert.equal(applyEmailIdentity("\n  " + opening + "\n\nLet me know.", identity),
+      opening + "\n\nLet me know.\n\nBest,\nRiley");
+  }
+  assert.equal(applyEmailIdentity("\n  Hi Jo,\n\nI can take the early shift.", identity, "Reply to Jo."),
+    "Hey Jo!\n\nI can take the early shift.\n\nBest,\nRiley");
+});
