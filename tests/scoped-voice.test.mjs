@@ -37,6 +37,29 @@ test("mixed text can be split and classified without a model call", () => {
   assert.deepEqual(pieces.map(detectFormat), ["email", "tweet", "blog"]);
 });
 
+test("resumed analysis invalidates changed batches but retains unrelated completed formats", async () => {
+  const samples = [{ id: "email", format: "email", content: "Original email." },
+    ...Array.from({ length: 13 }, (_, i) => ({ id: `blog-${i}`, format: "blog", content: `Article ${i}.` }))];
+  const previous = await buildScopedProfile(samples, async () => ({ text: "Saved observations." }));
+  const changed = [...Array.from({ length: 25 }, (_, i) => ({ id: `email-${i}`, format: "email", content: `Changed email ${i}.` })), ...samples.slice(1)];
+  let saved;
+  let calls = 0;
+  await assert.rejects(buildScopedProfile(changed, async () => {
+    if (++calls > 1) throw new Error("quota");
+    return { text: "Old partial batch." };
+  }, previous, (profile) => { saved = structuredClone(profile); }), /quota/);
+  assert.deepEqual(saved.formats.blog, previous.formats.blog);
+  assert.equal(saved.pending.notes.length, 1);
+  changed[0] = { ...changed[0], content: "Newest email." };
+  const requests = [];
+  await buildScopedProfile(changed, async (request) => {
+    requests.push(JSON.parse(request.userPrompt));
+    return { text: "Fresh observations." };
+  }, saved);
+  assert.equal(requests[0].examples[0], "Newest email.");
+  assert.equal(requests.some((request) => request.format === "blog"), false);
+});
+
 test("formatting an existing sample invalidates a legacy profile with the same IDs", () => {
   const legacy = { sampleIds: ["sample"] };
   const unclassified = { id: "sample", kind: "own", contentHash: "same" };
