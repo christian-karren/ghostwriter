@@ -32,3 +32,12 @@ test("machine guidance becomes invalid when a source is deleted, including a con
   assert.equal(hasCurrentSources([correction], idsUsedForConsolidation), false);
   assert.equal(hasCurrentSources([correction], []), true);
 });
+
+test("old studio lessons fill in when no shared digest has been saved", () => {
+  const log = { corrections: [{...correction, voiceId: undefined, format: undefined}], digest: "" };
+  const scope = { voiceId: "self", format: "email" };
+  assert.match(prompt(log, scope), /Open with the tradeoff/);
+  assert.doesNotMatch(prompt(log, {...scope, voiceId: "author:other"}), /Open with the tradeoff/);
+  assert.doesNotMatch(prompt({...log, digestUserEdited: true}, scope), /Open with the tradeoff/);
+  assert.match(prompt({...log, digest: "Saved shared digest."}, scope), /Saved shared digest/);
+});

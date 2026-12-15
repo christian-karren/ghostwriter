@@ -2,9 +2,10 @@ import type { CanvasSelection, ChatTurn, Sample, Violation, VoiceId, WritingForm
 import { hydrateSamples, loadCorrections, loadProfile, loadSamples, loadSettings } from "./storage";
 import { readScopedProfile } from "./profile";
 import { draftingGuidance } from "./correctionMemory.mjs";
+import { boundedDraftHistory, draftExamples } from "./draftContext.mjs";
 import { MAX_SENTENCE_WORDS, setStyleEvidence, type LengthFeedback } from "./styleGuard";
 import { voiceExamples } from "./voicePipeline.mjs";
-import { sampleFormat, scopedSystemPrompt } from "./scopedVoice.mjs";
+import { scopedSystemPrompt } from "./scopedVoice.mjs";
 
 const VOICE_INSTRUCTION = `You are writing as the author whose voice is described and shown below. Your primary objective is voice match. A careful reader of the samples should be able to attribute your output to the same author.
 
@@ -151,7 +152,7 @@ export async function prepareDraftRequest(opts: {
   const overlaps = (text: string) => !!heldOut && normalize(text).includes(heldOut);
   const overlapsTraining = samples.some((s) => overlaps(s.content));
   const scoped = overlapsTraining ? undefined : readScopedProfile(voiceId, samples);
-  const examples = samples.filter((s) => sampleFormat(s) === format && !overlaps(s.content));
+  const examples = draftExamples(samples.filter((s) => !overlaps(s.content)), format);
   if (!heldOut) setStyleEvidence(voiceId, format, [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))]);
   const { guidance, lessons } = draftingGuidance(corrections, { voiceId, format, heldOut });
   const systemPrompt = scopedSystemPrompt({
@@ -169,7 +170,7 @@ export async function prepareDraftRequest(opts: {
   ].filter(Boolean).join("\n\n");
   return {
     systemPrompt,
-    messages: [...history, { role: "user", content: userPrompt }],
+    messages: [...boundedDraftHistory(history), { role: "user", content: userPrompt }],
     temperature: settings.temperature,
     maxOutputTokens: selection ? 2048 : format === "blog" ? 8192 : 2048,
   };
