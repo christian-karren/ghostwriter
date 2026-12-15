@@ -209,7 +209,7 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
         }} />
     </label>
     {files.map((file, index) => <div key={index}>{file.name} <GhostButton disabled={busy} onClick={() => setFiles((old) => old.filter((_, i) => i !== index))}>Remove</GhostButton></div>)}
-    <FieldLabel htmlFor={`${id}-paste`}>Or paste writing or article URLs</FieldLabel>
+    <FieldLabel htmlFor={`${id}-paste`}>Paste writing or a link</FieldLabel>
     <textarea id={`${id}-paste`} className={textareaClass} rows={3} value={paste} disabled={busy} onChange={(event) => setPaste(event.target.value)} />
     {needsSender && <div><FieldLabel htmlFor={`${id}-sender`}>Sending email addresses</FieldLabel>
       <input id={`${id}-sender`} className={inputClass} value={sender} disabled={busy} onChange={(event) => setSender(event.target.value)} /></div>}

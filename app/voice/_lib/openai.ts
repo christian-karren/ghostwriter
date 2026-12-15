@@ -44,7 +44,7 @@ export async function generateText({ styleRates, ...request }: GenerateOptions):
 async function sendOnce({ operation = "draft", ...request }: TransportOptions): Promise<GenerateResult> {
   if (isTauri()) {
     try {
-      return await invoke<GenerateResult>("generate_text", { input: request });
+      return await invoke<GenerateResult>("generate_text", { input: request, operation, deviceId: deviceId() });
     } catch (error) {
       throw new Error(typeof error === "string" ? error : "Ghostwriter could not complete this request.");
     }

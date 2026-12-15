@@ -44,7 +44,7 @@ function OpenAIKeySettings() {
   return (
     <div className="space-y-2">
       <p className="text-[12px] text-muted">
-        Ghostwriter sends your request and relevant writing samples to OpenAI. Your API key is stored in macOS Keychain.
+        Stored in macOS Keychain. Overrides Ghostwriter’s drafting service.
       </p>
       <p role="status" className="text-[12px] text-muted">
         {configured === null
@@ -106,11 +106,8 @@ export default function SettingsPage() {
 
       <Card className="space-y-2">
         <h2 className="text-[14px] font-medium tracking-tight2">AI drafting</h2>
-        {isDesktop ? <OpenAIKeySettings /> : (
-          <p className="text-[12px] text-muted">
-            Ghostwriter sends your request and relevant writing samples to OpenAI through its proxy. You do not need an API key.
-          </p>
-        )}
+        <p className="text-[12px] text-muted">Drafting uses Ghostwriter’s service. No API key needed.</p>
+        {isDesktop && <details><summary className="text-[12px] cursor-pointer">Optional OpenAI key</summary><OpenAIKeySettings /></details>}
         {saved && <span className="text-[11.5px] text-accent">Settings saved</span>}
       </Card>
 

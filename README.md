@@ -13,7 +13,9 @@ npm ci
 npm run tauri:build
 ```
 
-The build writes `Ghostwriter.app` and a `.dmg` under `src-tauri/target/release/bundle/`. Open the disk image, drag **Ghostwriter** into **Applications**, and launch it. In **Settings → AI drafting**, save your OpenAI API key once; you can replace or remove it there. The key stays in macOS Keychain, and the app handles requests to OpenAI itself. You don't need a browser, localhost server, or separate proxy. The desktop app uses `gpt-4.1-mini`, with a $3.50 cumulative estimated spend cap and a 100-request / 200,000-token UTC-day cap persisted in app data.
+The build writes `Ghostwriter.app` and a `.dmg` under `src-tauri/target/release/bundle/`. Open the disk image, drag **Ghostwriter** into **Applications**, and launch it. Desktop drafting uses the proxy configured at build time with `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL`, forwarding the same device identity and draft/profile/rewrite operations as the browser. No user API key is required. For local development, the default is `http://127.0.0.1:8787`; a distributed build needs a deployed HTTPS service. No hosted endpoint is deployed by this repository.
+
+**Settings → AI drafting → Optional OpenAI key** overrides the service with a direct OpenAI connection. That optional key stays in macOS Keychain. The override uses `gpt-4.1-mini`, with a $3.50 cumulative estimated spend cap and a 100-request / 200,000-token UTC-day cap persisted in app data.
 
 ### Browser development
 
@@ -35,11 +37,11 @@ pnpm dev
 bun dev
 ```
 
-Open [http://localhost:3000/voice/](http://localhost:3000/voice/). Use **Samples → Import sent email** to paste your reply or import an `.eml` or Gmail Takeout Sent `.mbox` file. Then try **Blind test** with a reply you haven't saved as a sample or revision. Your answers are stored on this device; Ghostwriter sends your prompts and the voice examples it needs to OpenAI through the local proxy.
+Open [http://localhost:3000/voice/](http://localhost:3000/voice/). Add your writing under **Voice profiles**, then choose a voice and format in **Write**. Ghostwriter sends your prompts and relevant voice examples to OpenAI through the proxy; drafts and edits stay on this device.
 
 ### Proxy configuration
 
-- `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL`: browser frontend build-time URL, defaults to `http://127.0.0.1:8787`. Set `GW_PROXY_PORT` and `GW_ALLOWED_ORIGINS` on the proxy if using different local ports or origins.
+- `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL`: frontend and native Rust build-time URL, defaults to `http://127.0.0.1:8787`. Set `GW_PROXY_PORT` and `GW_ALLOWED_ORIGINS` on the proxy if using different local ports or origins. Native proxy requests permit HTTPS or loopback-only HTTP and do not follow redirects.
 - `GW_MODEL`: defaults to `gpt-4.1-mini`. For other compatible chat models, also set `GW_INPUT_USD_PER_M` and `GW_OUTPUT_USD_PER_M`.
 - `GW_DAILY_REQUESTS` and `GW_DAILY_TOKENS`: defaults to 100 calls and 200,000 combined tokens per UTC day. Device IDs are anonymous, with an IP ceiling to prevent resets from bypassing the local cap. Draft, profile and rewrite calls all count.
 - `GW_MAX_SPEND_USD`: defaults to $3.50 across requests and restarts; `GW_USAGE_FILE` defaults to `.ghostwriter-usage.json`. Use one proxy process per ledger. The proxy reserves an upper estimate before forwarding, then reconciles with the API's reported tokens; unresolved requests retain the reservation. Usage logs do not contain drafts, prompts, or keys.
