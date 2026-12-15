@@ -101,3 +101,10 @@ test("email fences and inline formatting cannot conceal unfilled fields", () => 
   assert.equal(hasDraftPlaceholder("```text\nContact [Your Name].\n```", true), true);
   assert.equal(hasDraftPlaceholder("`const [name] = args`", false), false);
 });
+
+test("learns and normalizes the source closing across blank lines before the name", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nAll the best,\n\nRiley" }], "self");
+  assert.equal(identity.signature, "All the best,\nRiley");
+  assert.equal(applyEmailIdentity("Tuesday works.\n\nBest,\n\nAlex Morgan Jr.", identity), "Tuesday works.\n\nAll the best,\nRiley");
+  assert.equal(applyEmailIdentity("Tuesday works.\n\nAll the best,\n\nRiley", identity), "Tuesday works.\n\nAll the best,\nRiley");
+});

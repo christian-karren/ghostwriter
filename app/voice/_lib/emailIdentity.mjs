@@ -1,7 +1,7 @@
 const GREETING = /^(hi|hey|hello|dear)(?:[ \t]+([^\n]{1,80}?))?([,!])?$/i;
 const RECIPIENT_PART = String.raw`(?:\p{Lu}\.|(?:Jr|Sr)\.|\p{Lu}[\p{L}\p{M}'’-]*)`;
 const RECIPIENT = new RegExp(String.raw`^(?:(?:Dr|Mr|Mrs|Ms|Mx|Prof)\.[ \t]*)?(?:${RECIPIENT_PART}(?:[ \t]+${RECIPIENT_PART}){0,4}|\p{Ll}[\p{Ll}\p{M}'’-]*)$`, "u");
-const CLOSE = /^(?:thanks(?: again)?|thank you|best(?: regards| wishes)?|kind regards|regards|cheers|sincerely|take care|talk soon|warmly|respectfully)(?:[,!])?$/i;
+const CLOSE = /^(?:thanks(?: again)?|thank you|all the best|best(?: regards| wishes)?|kind regards|regards|cheers|sincerely|take care|talk soon|warmly|respectfully)(?:[,!])?$/i;
 const NAME = /^\p{Lu}[\p{L}'’.-]{1,24}(?:[ \t]+\p{Lu}[\p{L}'’.-]{1,24})?$/u;
 const MARKED_NAME = /^\p{Lu}[\p{L}'’.-]{1,24}(?:[ \t]+\p{Lu}[\p{L}'’.-]{1,24}){0,4}$/u;
 const NOT_NAME = /^(?:yes|no|ok(?:ay)?|perfect|great|agreed|absolutely|hello|hi|hey|thanks|thank you|all good|sounds good|i|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i;
@@ -51,19 +51,22 @@ const isName = (line, marked) => (marked ? MARKED_NAME : NAME).test(line) && !NO
 function closingLines(text, senderName) {
   const lines = text.trimEnd().split(/\r?\n/);
   const last = lines.at(-1)?.trim() ?? "";
-  const previous = lines.at(-2)?.trim() ?? "";
+  let previousIndex = lines.length - 2;
+  while (previousIndex >= 0 && !lines[previousIndex].trim()) previousIndex--;
+  const previous = lines[previousIndex]?.trim() ?? "";
+  const separated = previousIndex < lines.length - 2;
   const marked = CLOSE.test(previous);
-  if (senderName !== undefined && lines.length > 1 && (marked || !previous)) {
+  if (senderName !== undefined && lines.length > 1 && (marked || separated)) {
     const [slot] = last.matchAll(PLACEHOLDER);
     if (slot?.[0] === last && /^(?:(?:insert|enter|add)\s+)?(?:(?:your|my|sender(?:['’]s)?)\s+)?(?:(?:first|last|full)\s+)?name$/i.test(placeholderLabel(slot))) {
-      return { body: lines.slice(0, marked ? -2 : -1).join("\n"), close: "", name: "" };
+      return { body: lines.slice(0, marked ? previousIndex : -1).join("\n"), close: "", name: "" };
     }
   }
-  const bareName = !previous && isName(last, false) && (senderName === undefined || last === senderName);
+  const bareName = separated && isName(last, false) && (senderName === undefined || last === senderName);
   if (lines.length > 1 && (bareName || (marked && isName(last, true)))) {
-    return { body: lines.slice(0, marked ? -2 : -1).join("\n"), close: marked ? previous : "", name: last };
+    return { body: lines.slice(0, marked ? previousIndex : -1).join("\n"), close: marked ? previous : "", name: last };
   }
-  if (lines.length > 1 && CLOSE.test(last) && (!previous || /[,!]$/.test(last))) {
+  if (lines.length > 1 && CLOSE.test(last) && (separated || /[,!]$/.test(last))) {
     return { body: lines.slice(0, -1).join("\n"), close: last, name: "" };
   }
   return { body: text, close: "", name: "" };
