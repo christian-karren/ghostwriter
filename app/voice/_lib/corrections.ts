@@ -9,6 +9,8 @@ import {
 } from "./storage";
 import type { Correction, VoiceId, WritingFormat } from "./types";
 
+export { shouldLearnFromEdit } from "./learnFromEdit.mjs";
+
 const EXTRACT_SYSTEM = `You are analyzing a writer's correction to an AI draft. Your job is to extract concrete, actionable style lessons that a future model can apply when writing for this user.
 
 You will receive three pieces of information.
@@ -148,25 +150,6 @@ export const recordCorrection: (opts: RecordCorrectionOptions) =>
     });
   },
 });
-
-export function shouldLearnFromEdit(draft: string, final: string): boolean {
-  const words = (text: string) => text.trim().split(/\s+/).filter(Boolean);
-  const before = words(draft);
-  const after = words(final);
-  if (!before.length || !after.length) return false;
-
-  const frequencies = new Map<string, number>();
-  for (const word of before) frequencies.set(word, (frequencies.get(word) ?? 0) + 1);
-  let shared = 0;
-  for (const word of after) {
-    const count = frequencies.get(word) ?? 0;
-    if (!count) continue;
-    shared++;
-    frequencies.set(word, count - 1);
-  }
-  const total = Math.max(before.length, after.length);
-  return (total - shared) / total > 0.1;
-}
 
 function parseLessons(raw: string): string[] {
   const lines = raw.split("\n");
