@@ -7,6 +7,7 @@ import { MAX_SENTENCE_WORDS, setStyleEvidence, type LengthFeedback } from "./sty
 import { voicePatternRates } from "./voiceRetry.mjs";
 import { voiceExamples } from "./voicePipeline.mjs";
 import { scopedSystemPrompt } from "./scopedVoice.mjs";
+import { emailIdentityInstruction, inferEmailIdentity, NO_PLACEHOLDERS } from "./emailIdentity.mjs";
 
 const VOICE_INSTRUCTION = `You are writing as the author whose voice is described and shown below. Your primary objective is voice match. A careful reader of the samples should be able to attribute your output to the same author.
 
@@ -129,6 +130,7 @@ type ScopedDraftRequest = {
   temperature: number;
   maxOutputTokens: number;
   styleRates: ReturnType<typeof voicePatternRates>;
+  draftOutput: { emailIdentity?: ReturnType<typeof inferEmailIdentity> };
 };
 
 export async function buildDraftRequest(opts: {
@@ -162,6 +164,7 @@ export async function prepareDraftRequest(opts: {
   const overlapsTraining = samples.some((s) => overlaps(s.content));
   const scoped = overlapsTraining ? undefined : readScopedProfile(voiceId, samples);
   const examples = draftExamples(samples.filter((s) => !overlaps(s.content)), format);
+  const emailIdentity = format === "email" && !selection ? inferEmailIdentity(examples, voiceId) : undefined;
   const evidence = [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))];
   if (!heldOut) setStyleEvidence(voiceId, format, evidence);
   const styleRates = voicePatternRates(evidence);
@@ -180,7 +183,8 @@ export async function prepareDraftRequest(opts: {
     selection ? `# Selected text\n\n${JSON.stringify(canvas.slice(selection.start, selection.end))}\n\n# Edit instruction\n\n${selection.instruction}` : "",
   ].filter(Boolean).join("\n\n");
   return {
-    systemPrompt,
+    systemPrompt: [systemPrompt, NO_PLACEHOLDERS, emailIdentity && emailIdentityInstruction(emailIdentity)].filter(Boolean).join("\n\n"),
+    draftOutput: { emailIdentity },
     styleRates,
     messages: [...boundedDraftHistory(history), { role: "user", content: userPrompt }],
     temperature: settings.temperature,

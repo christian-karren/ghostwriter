@@ -3,6 +3,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ChatTurn } from "./types";
 import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
+import { applyEmailIdentity, stripDraftPlaceholders, type inferEmailIdentity } from "./emailIdentity.mjs";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
@@ -14,7 +15,10 @@ type TransportOptions = {
   maxOutputTokens?: number;
 } & ({ userPrompt: string; messages?: never } | { messages: ChatTurn[]; userPrompt?: never });
 
-type GenerateOptions = TransportOptions & { styleRates?: ReturnType<typeof voicePatternRates> };
+type GenerateOptions = TransportOptions & {
+  styleRates?: ReturnType<typeof voicePatternRates>;
+  draftOutput?: { emailIdentity?: ReturnType<typeof inferEmailIdentity> };
+};
 
 export type GenerateResult = {
   text: string;
@@ -34,11 +38,14 @@ function deviceId() {
   }
 }
 
-export async function generateText({ styleRates, ...request }: GenerateOptions): Promise<GenerateResult> {
-  if (styleRates && request.messages) {
-    return generateWithVoiceRetry({ ...request, messages: request.messages }, sendOnce, styleRates);
-  }
-  return sendOnce(request);
+export async function generateText({ styleRates, draftOutput, ...request }: GenerateOptions): Promise<GenerateResult> {
+  const result = styleRates && request.messages
+    ? await generateWithVoiceRetry({ ...request, messages: request.messages }, sendOnce, styleRates)
+    : await sendOnce(request);
+  if (!draftOutput) return result;
+  const text = stripDraftPlaceholders(result.text);
+  const userInput = request.messages?.filter(({ role }) => role === "user").map(({ content }) => content).join("\n") ?? request.userPrompt;
+  return { ...result, text: draftOutput.emailIdentity ? applyEmailIdentity(text, draftOutput.emailIdentity, userInput) : text };
 }
 
 async function sendOnce({ operation = "draft", ...request }: TransportOptions): Promise<GenerateResult> {
