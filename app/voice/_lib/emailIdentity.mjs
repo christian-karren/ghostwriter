@@ -102,87 +102,15 @@ export function inferEmailIdentity(samples, voiceId) {
   const name = matchingName && (matchingName[1] >= 2 || endings.some((entry) => entry.name === matchingName[0] && entry.close))
     ? matchingName[0] : "";
   const close = preferred(endings.filter((entry) => entry.name === name).map((entry) => entry.close))?.[0] ?? "";
-  return { greeting, signature: [close, name].filter(Boolean).join("\n") };
+  return { greeting, signature: [close, name].filter(Boolean).join("\n"), closing: close, sender: name };
 }
 
 /** @param {ReturnType<typeof inferEmailIdentity>} identity */
-export function emailIdentityInstruction({ greeting, signature }) {
+export function emailIdentityInstruction({ greeting, closing, sender }) {
   return [
-    greeting ? `By default, use the selected voice's greeting register: ${JSON.stringify(greeting.word + greeting.punctuation)}. ${greeting.bare ? "A bare greeting is acceptable." : "Use it only with a recipient name explicitly supplied for this email."}` : "Without an explicit greeting instruction or supplied recipient, start directly.",
-    signature ? `If a sign-off is appropriate, default to this source-backed sign-off: ${JSON.stringify(signature)}. Respect requests to omit the sign-off.` : "Without a sender identity supplied for this email, omit the sign-off and sender name.",
+    `Selected voice defaults: ${JSON.stringify({ salutation: greeting?.word ?? "", greetingPunctuation: greeting?.punctuation ?? "", bareGreeting: greeting?.bare ?? false, closing, sender })}.`,
+    "Use a profile value only in its corresponding field. Omit unsupported names; respect requests to omit any greeting, closing or sender, even when a default exists.",
     "Explicit user instructions about the greeting, sender name or sign-off override these defaults.",
     "Never infer a recipient name from the writing examples or invent an identity.",
   ].join(" ");
-}
-
-/** @param {string} text */
-const identityText = (text) => text.normalize("NFC").replace(/[‘’]/g, "'");
-
-/** @param {string} value @param {string} instruction @param {"greeting" | "signature"} kind */
-function requestedIdentity(value, instruction, kind) {
-  if (!value || hasDraftPlaceholder(value, false)) return false;
-  const normalize = (/** @type {string} */ text) => identityText(text).replace(/["“”]/g, "").replace(/[,!]/g, " ").replace(/\s+/g, " ").trim();
-  const part = normalize(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const label = kind === "greeting" ? "greeting|salutation|opening" : "signature|sign(?:-|\\s+)?off|closing|sender(?: name)?";
-  const subject = "(?: (?:it|(?:the|this|my) (?:email|message|reply)))?";
-  const connector = " (?:as|of|with|using)";
-  const action = kind === "greeting" ? `(?:start|begin|open)${subject}(?:${connector})?`
-    : `(?:sign(?:(?:-|\\s+)?off)?${subject}(?: off)?(?:${connector})?|(?:end|finish|close)${subject}(?:${connector}|\\s*[:=]))`;
-  const command = `(?:${action}|(?:use|keep)(?: the| my| this)? (?:${label})(?:${connector})?${kind === "signature" ? "|my (?:full )?name(?: is)?" : ""})`;
-  const input = identityText(instruction).replace(/["“”]/g, "").split(/\r?\n/).map((line) => line.replace(/[ \t]+/g, " ").trim()).join("\n");
-  const valuePattern = part.replace(/ /g, "[\\s,!]+");
-  const boundary = "(?=$|[,!.?;:]|['’](?!\\p{L})|\\s+(?:as|of|with|using|and|but|please|only|without|for|exactly|then)\\b)";
-  const patterns = [
-    `\\b${command}[\\s,:=!]*['’]?${valuePattern}${boundary}`,
-    `\\b(?:use|keep)\\s+['’]?${valuePattern}[\\s,!]*['’]?\\s+as (?:the |my |this )?(?:${label})\\b`,
-    `(?:^|[.!?;\\n])\\s*(?:${label})\\s*[:=]\\s*['’]?${valuePattern}${boundary}`,
-    `(?:^|[.!?;\\n])\\s*(?:${label})\\s+['’]?${valuePattern}['’]?\\s*(?=$|[.!?;\\n])`,
-  ];
-  const matches = patterns.flatMap((pattern) => [...input.matchAll(new RegExp(pattern.replace(/ /g, "\\s+"), "giu"))])
-    .sort((a, b) => a.index - b.index || b[0].length - a[0].length);
-  const directives = /** @type {RegExpExecArray[]} */ ([]);
-  for (const match of matches) {
-    const previous = directives.at(-1);
-    // A nested field must not escape the polarity of its enclosing command.
-    if (!previous || match.index >= previous.index + previous[0].length) directives.push(match);
-  }
-  const match = directives.at(-1);
-  const start = match && match.index + match[0].search(/\p{L}/u);
-  return Boolean(match && !/(?:\bdo\s+not|\bdon['’]t|\bnever|\bavoid)\s*$/i.test(input.slice(0, start)));
-}
-
-/** @param {string} text @param {ReturnType<typeof inferEmailIdentity>} identity @param {string} [userInput] @param {string} [instruction] */
-export function applyEmailIdentity(text, { greeting, signature }, userInput = "", instruction = userInput) {
-  userInput = identityText(userInput);
-  const lines = text.trimStart().split(/\r?\n/);
-  const match = greetingMatch(lines[0]?.trim() ?? "");
-  if (match) {
-    lines.shift();
-    const name = match[2] && identityText(match[2].trim());
-    const supplied = name && !hasDraftPlaceholder(name) &&
-      new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(userInput);
-    const requested = requestedIdentity(match[0], instruction, "greeting");
-    const register = requestedIdentity(match[1], instruction, "greeting");
-    if (requested || (!greeting && supplied) || (register && (!name || supplied))) {
-      lines.unshift(match[0]);
-    } else if (!register && greeting && (supplied || greeting.bare)) {
-      lines.unshift(greeting.word + (supplied ? " " + name : "") + greeting.punctuation);
-    }
-  }
-  const draft = lines.join("\n").trim();
-  const ending = closingLines(draft, signature.split("\n").at(-1) ?? "");
-  const body = ending.body.trim();
-  const last = signature.split("\n").at(-1) ?? "";
-  const sourceClose = CLOSE.test(last) ? last : signature.split("\n").slice(0, -1).join("\n");
-  const sourceName = CLOSE.test(last) ? "" : last;
-  const suppliedSignature = ending.name && requestedIdentity([ending.close, ending.name].filter(Boolean).join("\n"), instruction, "signature");
-  const suppliedName = ending.name && (suppliedSignature || requestedIdentity(ending.name, instruction, "signature"));
-  const suppliedClose = ending.close && (suppliedSignature || requestedIdentity(ending.close, instruction, "signature"));
-  if (body && (suppliedName || suppliedClose)) {
-    const close = ending.close ? suppliedClose ? ending.close : sourceClose || (!signature ? ending.close : "") : "";
-    const name = ending.name ? suppliedName ? ending.name : sourceName : "";
-    return body + "\n\n" + [close, name].filter(Boolean).join("\n");
-  }
-  const normalized = ending.close && !ending.name ? sourceClose : signature;
-  return body && normalized && ending.body !== draft ? body + "\n\n" + normalized : body;
 }

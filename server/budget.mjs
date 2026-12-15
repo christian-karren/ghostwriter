@@ -1,4 +1,5 @@
 import { readFileSync, renameSync, writeFileSync } from "node:fs";
+import { EMAIL_FORMAT_TOKENS } from "../shared/email-format.mjs";
 
 export function tokenCost(usage, rates) {
   return (usage.input * rates.input + usage.output * rates.output) / 1_000_000;
@@ -6,7 +7,7 @@ export function tokenCost(usage, rates) {
 
 export function estimateUsage(request) {
   return {
-    input: Buffer.byteLength(request.systemPrompt) + 128 +
+    input: Buffer.byteLength(request.systemPrompt) + 128 + (request.responseFormat === "email" ? EMAIL_FORMAT_TOKENS : 0) +
       (request.messages?.reduce((total, { content }) => total + Buffer.byteLength(content) + 32, 0) ??
         Buffer.byteLength(request.userPrompt)),
     output: request.maxOutputTokens,

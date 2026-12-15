@@ -28,6 +28,25 @@ pub struct GenerateInput {
     temperature: f64,
     #[serde(default = "default_max_output_tokens")]
     max_output_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<ResponseFormat>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ResponseFormat {
+    Email,
+}
+
+fn email_response_format() -> serde_json::Value {
+    serde_json::json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "ghostwriter_email_v1",
+            "strict": true,
+            "schema": serde_json::from_str::<serde_json::Value>(include_str!("../../shared/email-response.schema.json")).expect("valid bundled email schema")
+        }
+    })
 }
 
 fn default_temperature() -> f64 {
@@ -72,6 +91,8 @@ struct CompletionRequest<'a> {
     messages: Vec<Message<'a>>,
     temperature: f64,
     max_completion_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<serde_json::Value>,
 }
 
 impl GenerateInput {
@@ -116,12 +137,13 @@ impl GenerateInput {
             messages,
             temperature: self.temperature,
             max_completion_tokens: self.max_output_tokens,
+            response_format: self.response_format.as_ref().map(|_| email_response_format()),
         }
     }
 
     fn estimate(&self) -> Usage {
         Usage {
-            input: (self.system_prompt.len() + 128 + self.messages.as_ref().map_or_else(
+            input: (self.system_prompt.len() + 128 + self.response_format.as_ref().map_or(0, |_| serde_json::to_vec(&email_response_format()).expect("serializable schema").len()) + self.messages.as_ref().map_or_else(
                 || self.user_prompt.as_ref().map_or(0, String::len),
                 |turns| turns.iter().map(|turn| turn.content.len() + 32).sum(),
             )) as u64,
@@ -298,6 +320,22 @@ mod tests {
         );
         assert_eq!(input.estimate().input, 142);
         assert_eq!(input.estimate().output, 2048);
+    }
+
+    #[test]
+    fn email_mode_matches_the_proxy_schema_and_reserves_its_input() {
+        let mut input: GenerateInput = serde_json::from_value(json!({
+            "systemPrompt": "System", "userPrompt": "Draft", "responseFormat": "email"
+        })).unwrap();
+        input.validate().unwrap();
+        let request = serde_json::to_value(input.request()).unwrap();
+        assert_eq!(request["response_format"], email_response_format());
+        let reserved = input.estimate().input;
+        input.response_format = None;
+        assert_eq!(reserved - input.estimate().input, serde_json::to_vec(&email_response_format()).unwrap().len() as u64);
+        assert!(serde_json::from_value::<GenerateInput>(json!({
+            "systemPrompt": "System", "userPrompt": "Draft", "responseFormat": "arbitrary"
+        })).is_err());
     }
 
     #[test]

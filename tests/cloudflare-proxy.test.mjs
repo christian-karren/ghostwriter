@@ -21,6 +21,17 @@ class Storage {
 
 const device = "00000000-0000-4000-a000-000000000001";
 const payload = { systemPrompt: "Match this voice.", userPrompt: "PRIVATE_DRAFT", maxOutputTokens: 50 };
+
+test("Worker forwards strict email output mode and reserves its schema overhead", async () => {
+  const { EMAIL_RESPONSE_FORMAT, EMAIL_FORMAT_TOKENS } = await import("../shared/email-format.mjs");
+  const s = setup();
+  const input = { ...payload, responseFormat: "email" };
+  assert.equal((await s.ledger.fetch(request("draft", input))).status, 200);
+  assert.deepEqual(JSON.parse(s.calls[0][1].body).response_format, EMAIL_RESPONSE_FORMAT);
+  assert.equal(estimate(input).input - estimate(payload).input, EMAIL_FORMAT_TOKENS);
+  assert.equal((await s.ledger.fetch(request("draft", { ...payload, responseFormat: "arbitrary" }))).status, 400);
+  assert.equal(s.calls.length, 1);
+});
 const response = () => Response.json({ model: "gpt-4.1-mini", choices: [{ message: { content: "A reply." }, finish_reason: "stop" }], usage: { prompt_tokens: 12, completion_tokens: 3 } });
 const request = (route = "draft", data = payload, headers = {}) => new Request(`https://proxy.example/${route}`, {
   method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.1", "X-Ghostwriter-Device": device, ...headers }, body: JSON.stringify(data),

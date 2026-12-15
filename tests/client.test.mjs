@@ -3,6 +3,7 @@ import { test } from "node:test";
 
 import { generateText } from "../app/voice/_lib/openai.ts";
 import { inferEmailIdentity } from "../app/voice/_lib/emailIdentity.mjs";
+import { email, part } from "./email-fixture.mjs";
 
 const input = { systemPrompt: "System", userPrompt: "Draft", maxOutputTokens: 512 };
 const result = { text: "A draft", finishReason: "stop", model: "gpt-4.1-mini" };
@@ -66,7 +67,7 @@ test("multi-turn draft input is passed through desktop IPC unchanged", async (t)
 });
 
 test("native draft output uses selected-source identity without sending client-only metadata over IPC", async (t) => {
-  const invoke = t.mock.fn(async () => ({ ...result, text: "Hi Taylor,\n\nTuesday works.\n\nBest,\n[Your Name]" }));
+  const invoke = t.mock.fn(async () => ({ ...result, text: JSON.stringify(email({ salutation: part("Hey", "profile"), recipient: part("Taylor"), greetingPunctuation: "!", sender: part("Riley", "profile") })) }));
   globalThis.isTauri = true;
   globalThis.window = { __TAURI_INTERNALS__: { invoke } };
   t.after(() => { delete globalThis.window; delete globalThis.isTauri; });
@@ -75,21 +76,21 @@ test("native draft output uses selected-source identity without sending client-o
     { format: "email", content: "Hey Quinn!\n\nTomorrow works.\n\nRiley" },
   ], "self");
   const request = { systemPrompt: "Use the selected voice.", messages: [{ role: "user", content: "Confirm Tuesday to Taylor." }] };
-  const draft = await generateText({ ...request, draftOutput: { format: "email", emailIdentity } });
+  const draft = await generateText({ ...request, draftOutput: { format: "email", emailIdentity, emailInstruction: "Confirm Tuesday to Taylor." } });
   assert.equal(draft.text, "Hey Taylor!\n\nTuesday works.\n\nRiley");
-  assert.deepEqual(invoke.mock.calls[0].arguments[1].input, request);
+  assert.deepEqual(invoke.mock.calls[0].arguments[1].input, { ...request, responseFormat: "email" });
   assert.equal(invoke.mock.callCount(), 1);
 });
 
 test("unresolved body placeholders reject the draft without a retry", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
-    ...result, text: "Hi [Recipient],\n\nImagine sending it to [Company].\n\nBest,\n[Your Name]",
+    ...result, text: JSON.stringify(email({ body: "Imagine sending it to [Company]." })),
   }));
   await assert.rejects(generateText({
     systemPrompt: "System",
     messages: [{ role: "user", content: "Send my reply" }],
     styleRates: [{ id: "imagine", count: 0, words: 500, perThousand: 0 }],
-    draftOutput: { emailIdentity: { greeting: undefined, signature: "Riley" } },
+    draftOutput: { emailIdentity: inferEmailIdentity([], "self") },
   }), { message: "Draft contained placeholders. Your current draft is unchanged; try again with more detail." });
   assert.equal(fetch.mock.callCount(), 1);
 });
@@ -109,10 +110,10 @@ test("draft output validates prose inside fences while preserving blog code", as
 
 test("a placeholder in opening prose rejects the whole output without losing the sentence", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ ...result,
-    text: "Hi Taylor, I can send [Company] a note.\n\nTuesday works.",
+    text: JSON.stringify(email({ body: "Hi Taylor, I can send [Company] a note.\n\nTuesday works." })),
   }));
   await assert.rejects(generateText({ systemPrompt: "System", userPrompt: "Reply to Taylor", draftOutput: {
-    format: "email", emailIdentity: { greeting: { word: "Hi", punctuation: ",", bare: false }, signature: "Riley" },
+    format: "email", emailIdentity: inferEmailIdentity([], "self"),
   } }), /Draft contained placeholders/);
   assert.equal(fetch.mock.callCount(), 1);
 });

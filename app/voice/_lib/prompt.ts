@@ -6,6 +6,7 @@ import { boundedDraftHistory, draftExamples } from "./draftContext.mjs";
 import { voicePatternRates } from "./voiceRetry.mjs";
 import { scopedSystemPrompt } from "./scopedVoice.mjs";
 import { emailIdentityInstruction, inferEmailIdentity, NO_PLACEHOLDERS } from "./emailIdentity.mjs";
+import { STRUCTURED_EMAIL_INSTRUCTION } from "./emailDraft.mjs";
 
 function buildUserPrompt(request: string, sourceMaterial: string): string {
   const parts: string[] = [];
@@ -28,7 +29,7 @@ type ScopedDraftRequest = {
   temperature: number;
   maxOutputTokens: number;
   styleRates: ReturnType<typeof voicePatternRates>;
-  draftOutput: { format: WritingFormat; emailIdentity?: ReturnType<typeof inferEmailIdentity>; emailInstruction?: string };
+  draftOutput: { format: WritingFormat; emailIdentity?: ReturnType<typeof inferEmailIdentity>; emailInstruction?: string; emailContext?: string };
 };
 
 export async function buildDraftRequest(opts: {
@@ -69,9 +70,10 @@ export async function buildDraftRequest(opts: {
     selection ? `# Selected text\n\n${JSON.stringify(canvas.slice(selection.start, selection.end))}\n\n# Edit instruction\n\n${selection.instruction}` : "",
   ].filter(Boolean).join("\n\n");
   return {
-    systemPrompt: [systemPrompt, NO_PLACEHOLDERS, emailIdentity && emailIdentityInstruction(emailIdentity),
+    systemPrompt: [systemPrompt, NO_PLACEHOLDERS, emailIdentity && STRUCTURED_EMAIL_INSTRUCTION, emailIdentity && emailIdentityInstruction(emailIdentity),
       emailRevision && "Preserve the existing email's greeting, sender name and sign-off unless the user explicitly asks to change them. Do not reset the writer's edits to profile defaults."].filter(Boolean).join("\n\n"),
-    draftOutput: { format, emailIdentity, emailInstruction: request },
+    draftOutput: { format, emailIdentity, emailInstruction: request,
+      emailContext: [context, ...history.filter(({ role }) => role === "user").map(({ content }) => content)].filter(Boolean).join("\n") },
     styleRates,
     messages: [...boundedDraftHistory(history), { role: "user", content: userPrompt }],
     temperature: settings.temperature,

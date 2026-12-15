@@ -11,21 +11,21 @@ const MAX_BODY_BYTES = 256 * 1024;
 const DEFAULT_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,tauri://localhost,http://tauri.localhost,https://tauri.localhost";
 
 function validate(payload) {
-  const { systemPrompt, userPrompt, messages, temperature = 0.7, maxOutputTokens = 2048 } = payload ?? {};
+  const { systemPrompt, userPrompt, messages, temperature = 0.7, maxOutputTokens = 2048, responseFormat } = payload ?? {};
   const validInput = messages === undefined
     ? typeof userPrompt === "string" && !!userPrompt.trim()
     : userPrompt === undefined && Array.isArray(messages) && messages.at(-1)?.role === "user" &&
       messages.every((turn) => (turn?.role === "user" || turn?.role === "assistant") &&
         typeof turn.content === "string" && !!turn.content.trim());
   if (typeof systemPrompt !== "string" || !systemPrompt.trim() ||
-      !validInput ||
+      !validInput || (responseFormat !== undefined && responseFormat !== "email") ||
       !Number.isFinite(temperature) || temperature < 0 || temperature > 1 ||
       !Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 8192) {
     return null;
   }
   const input = messages === undefined ? { userPrompt } :
     { messages: messages.map(({ role, content }) => ({ role, content })) };
-  return { systemPrompt, ...input, temperature, maxOutputTokens };
+  return { systemPrompt, ...input, temperature, maxOutputTokens, ...(responseFormat ? { responseFormat } : {}) };
 }
 
 async function readBody(req) {
