@@ -110,11 +110,11 @@ export default function SamplesPage() {
       const raw = sentFile ? new Uint8Array(await sentFile.arrayBuffer()) : pasted;
       const hasHeaders = /^[\w-]+:/i.test(pasted) && /^From:\s*.+$/im.test(pasted.split(/\r?\n\r?\n/, 1)[0]);
       const cleaned = stripSentBody(pasted);
-      const imported = sentFile || hasHeaders || isMbox(pasted)
-        ? await parseSentMail(raw, addresses)
-        : cleaned ? [{ name: "Pasted sent reply", content: cleaned }] : [];
-      if (!imported.length) throw new Error("No authored messages found. Check the sender address or paste your reply text.");
       const existing = new Set((await hydrateSamples(samples)).map((sample) => sample.content.trim()));
+      const imported = sentFile || hasHeaders || isMbox(pasted)
+        ? await parseSentMail(raw, addresses, { existing })
+        : cleaned ? [{ name: "Pasted sent reply", content: cleaned }] : [];
+      if (!imported.length) throw new Error("No new authored messages found. Check the sender address, or choose messages you haven’t imported yet.");
       let added = 0;
       for (const message of imported) {
         if (existing.has(message.content)) continue;

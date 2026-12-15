@@ -59,12 +59,12 @@ function* messages(input) {
   if (start < source.length) yield bytes?.subarray(start) ?? source.slice(start);
 }
 
-/** @param {string | Uint8Array} source @param {Set<string>} addresses @param {number} [limit] */
-export async function parseSentMail(source, addresses, limit = 30) {
+/** @param {string | Uint8Array} source @param {Set<string>} addresses @param {{ limit?: number, existing?: Set<string> }} [options] */
+export async function parseSentMail(source, addresses, { limit = 30, existing } = {}) {
   if (!addresses.size) throw new Error("Enter your sending email address to import only your messages.");
   const normalized = typeof source === "string" ? source.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "") : source;
   const result = [];
-  const seen = new Set();
+  const seen = new Set(existing);
   for (const raw of messages(normalized)) {
     const email = await PostalMime.parse(typeof raw === "string" ? raw.replace(/^>(?=>*From )/gm, "") : raw);
     if (!addresses.has(email.from?.address?.toLowerCase() ?? "")) continue;
