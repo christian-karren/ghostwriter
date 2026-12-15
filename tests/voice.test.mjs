@@ -2,9 +2,14 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { arrangeReplies, fooled, foolRate } from "../app/voice/_lib/blind.mjs";
-import { parseSentMail, senderAddresses, stripSentBody } from "../app/voice/_lib/sentMail.mjs";
+import { isMbox, parseSentMail, senderAddresses, stripSentBody } from "../app/voice/_lib/sentMail.mjs";
 import { flaggedPhrases } from "../app/voice/_lib/slop.mjs";
 import { draftReply, profileRequest, replySystemPrompt } from "../app/voice/_lib/voicePipeline.mjs";
+
+test("plain prose starting with From is not an MBOX envelope", () => {
+  assert.equal(isMbox("From my side, Tuesday works"), false);
+  assert.equal(isMbox("From me@example.com Sat Jan  1 12:00:00 2025\r\nFrom: me@example.com"), true);
+});
 
 test("imports only the sender's authored text from MBOX", async () => {
   const separator = "From nobody@example.com Sat Jan  1 12:00:00 2025\n";

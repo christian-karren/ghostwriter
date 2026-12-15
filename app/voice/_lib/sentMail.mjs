@@ -2,7 +2,12 @@ import PostalMime from "postal-mime";
 
 const QUOTE = /^(?:\s*>|\s*On\s.+\bwrote:\s*$|\s*-{2,}\s*(?:Original Message|Forwarded (?:message|by))\b|\s*Begin forwarded message:\s*$)/i;
 const SIGNATURE = /^(?:--(?:\s|$)|Sent from my\b|Get Outlook for\b|This (?:e-?mail|message) (?:and any attachments|is confidential)\b)/i;
-const MBOX_SEPARATOR = /^From \S+ (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}.*|\d{4}-\d{2}-\d{2}.*)\n/i;
+const MBOX_SEPARATOR = /^From (?:\S+@\S+|MAILER-DAEMON|-) (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}[^\r\n]*|\d{4}-\d{2}-\d{2}[^\r\n]*)\r?$/gim;
+
+/** @param {string} source */
+export function isMbox(source) {
+  return source.search(MBOX_SEPARATOR) !== -1;
+}
 
 /** @param {string} body */
 export function stripSentBody(body) {
@@ -44,10 +49,10 @@ export function senderAddresses(value) {
 /** @param {string} source */
 function* messages(source) {
   let start = 0;
-  for (const match of source.matchAll(/^From [^\n]+\n/gm)) {
-    if (!MBOX_SEPARATOR.test(match[0])) continue;
+  for (const match of source.matchAll(MBOX_SEPARATOR)) {
     if (match.index > start) yield source.slice(start, match.index);
     start = match.index + match[0].length;
+    if (source[start] === "\n") start++;
   }
   if (start < source.length) yield source.slice(start);
 }
