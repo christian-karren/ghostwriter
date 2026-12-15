@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from "react";
 import { addSample, hydrateSamples, isTauriEnv, listVoices, loadSamples } from "../_lib/storage";
 import { refreshScopedProfile } from "../_lib/profile";
-import { authorSlug, detectFormat, existingEmailBodies, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
+import { articleContent, authorSlug, detectFormat, existingEmailBodies, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
 import { hasLeadingMailHeaders, isMbox, parseSentMail, senderAddresses } from "../_lib/sentMail.mjs";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { FORMATS } from "../_lib/scopedVoice.mjs";
@@ -21,9 +21,8 @@ async function readUrl(url: string) {
   const document = new DOMParser().parseFromString(html, "text/html");
   const article = document.querySelector("article, main");
   if (!article) throw new Error("No readable article found.");
-  const blocks = [...article.querySelectorAll("p, h2, h3, li, blockquote")];
   const sourceDate = Date.parse(document.querySelector('meta[property="article:published_time"]')?.getAttribute("content") ?? "");
-  return { name: document.title || url, content: blocks.map((node) => node.textContent?.trim()).join("\n\n"),
+  return { name: document.title || url, content: articleContent(article),
     sourceDate: Number.isFinite(sourceDate) ? sourceDate : undefined };
 }
 

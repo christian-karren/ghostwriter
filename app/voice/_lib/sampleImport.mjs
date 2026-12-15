@@ -1,5 +1,14 @@
 import { isReplyAttribution, stripSentBody } from "./sentMail.mjs";
 
+/** @param {Element} article */
+export function articleContent(article) {
+  const blocks = [...article.querySelectorAll("p, h2, h3, li, blockquote")];
+  return blocks.filter((node) => {
+    const container = node.parentElement?.closest("li, blockquote");
+    return !container || !article.contains(container);
+  }).map((node) => node.textContent?.trim()).filter(Boolean).join("\n\n");
+}
+
 /** @param {string} name */
 export function authorSlug(name) {
   return name.trim().normalize("NFKC").toLowerCase()

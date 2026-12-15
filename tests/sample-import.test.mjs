@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authorSlug, detectFormat, existingEmailBodies, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
+import { articleContent, authorSlug, detectFormat, existingEmailBodies, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
 import { hasLeadingMailHeaders, parseSentMail, senderAddresses } from "../app/voice/_lib/sentMail.mjs";
 
 test("author voice slugs preserve non-Latin names and existing Latin normalization", () => {
@@ -34,6 +34,23 @@ test("an authored paste with trailing Outlook quote headers is not raw mail", ()
   assert.equal(hasLeadingMailHeaders(text), false);
   assert.equal(sampleImportContent(text, detectFormat(text)), "Friday works.");
   assert.equal(hasLeadingMailHeaders("Subject: Meeting\nFrom: Me <me@example.test>\n\nFriday works."), true);
+});
+
+test("URL article extraction includes nested quote and list prose exactly once", () => {
+  const block = (textContent, parent) => ({
+    textContent,
+    parentElement: { closest: (selector) => selector === "li, blockquote" ? parent : null },
+  });
+  const quote = block("The customer said yes.");
+  const list = block("First item.");
+  const outside = {};
+  const blocks = [block("Intro.", outside), quote, block(quote.textContent, quote), list,
+    block(list.textContent, list), block("Conclusion.")];
+  const article = {
+    querySelectorAll: () => blocks,
+    contains: (node) => blocks.includes(node),
+  };
+  assert.equal(articleContent(article), "Intro.\n\nThe customer said yes.\n\nFirst item.\n\nConclusion.");
 });
 
 test("Markdown quoting an author does not get treated as email", () => {
