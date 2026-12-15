@@ -1,3 +1,11 @@
+/** @param {string | undefined} voiceId */
+export const usesLearnedStyle = (voiceId) => (voiceId ?? "self") === "self";
+
+/** @param {string | undefined} voiceId @param {() => Promise<string[]>} extract */
+export async function correctionLessons(voiceId, extract) {
+  return usesLearnedStyle(voiceId) ? extract() : [];
+}
+
 /** @param {{id: string}[]} corrections @param {string[]} sourceIds */
 export function hasCurrentSources(corrections, sourceIds) {
   const active = new Set(corrections.map(({ id }) => id));
@@ -28,7 +36,7 @@ export function draftingGuidance(log, { voiceId, format, heldOut = "" }) {
   const guidance = !containsHoldout(log.digest) && (log.digestUserEdited || (voiceId === "self" && !holdout))
     ? log.digest.trim() : "";
   const lessons = log.corrections
-    .filter((c) => (c.voiceId ?? "self") === voiceId &&
+    .filter((c) => usesLearnedStyle(voiceId) && (c.voiceId ?? "self") === voiceId &&
       (c.format === format || (!c.format && voiceId === "self" && !guidance && !log.digestUserEdited)) &&
       !containsHoldout(c.draft) && !containsHoldout(c.rewrite))
     .slice(0, 25).flatMap((c) => c.lessons.filter((lesson) => !containsHoldout(lesson)));

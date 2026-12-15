@@ -30,13 +30,18 @@ function reviewedContent(entry: Entry) {
   return entry.sent ? entry.content : sampleImportContent(entry.content, entry.format);
 }
 
-export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => Promise<void>; allowAuthors?: boolean }) {
+export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
+  onSaved: (voiceId: string, complete: boolean) => Promise<void>;
+  allowAuthors?: boolean;
+  targetVoice?: string;
+}) {
   const id = useId();
   const [files, setFiles] = useState<File[]>([]);
   const [paste, setPaste] = useState("");
   const [sender, setSender] = useState("");
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [voice, setVoice] = useState("self");
+  const [selectedVoice, setVoice] = useState(targetVoice ?? "self");
+  const voice = targetVoice === "new" ? selectedVoice : targetVoice ?? selectedVoice;
   const [name, setName] = useState("");
   const [voices, setVoices] = useState<Awaited<ReturnType<typeof listVoices>>>([]);
   const [busy, setBusy] = useState(false);
@@ -135,7 +140,7 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
       }
       setVoices(await listVoices());
       if (voice === "new") setVoice(voiceId);
-      if (saved) await onSaved();
+      if (saved) await onSaved(voiceId, true);
       setStatus({ text: saved ? `Saved ${saved} writing sample${saved === 1 ? "" : "s"}.` : "No new writing samples." });
     } catch (error) {
       if (saved) {
@@ -143,7 +148,7 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
           setVoice(voiceId);
           await listVoices().then(setVoices).catch(() => {});
         }
-        await onSaved().catch(() => {});
+        await onSaved(voiceId, false).catch(() => {});
       }
       setStatus({ error: true, text: error instanceof Error ? error.message : String(error) });
     } finally {
@@ -169,7 +174,8 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
   }
 
   return <Card className="space-y-3">
-    {allowAuthors && <div className="space-y-2">
+    {(targetVoice === "new" || (!targetVoice && allowAuthors)) && <div className="space-y-2">
+      {!targetVoice && <>
       <FieldLabel htmlFor={`${id}-voice`}>Add to voice</FieldLabel>
       <select id={`${id}-voice`} className={inputClass} value={voice} disabled={busy}
         onFocus={() => void listVoices().then(setVoices).catch(() => {})} onChange={(event) => setVoice(event.target.value)}>
@@ -177,6 +183,7 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
         {voices.filter(({ id }) => id !== "self").map((item) => <option key={item.id} value={item.id}>{item.name}</option>)}
         <option value="new">New author voice…</option>
       </select>
+      </>}
       {voice === "new" && <input className={inputClass} aria-label="Author name" placeholder="Author name" value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />}
       {voice !== "self" && voice !== "new" && <GhostButton onClick={() => void build()} disabled={busy}>Build author profile</GhostButton>}
     </div>}
