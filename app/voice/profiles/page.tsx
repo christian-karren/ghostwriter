@@ -104,8 +104,10 @@ function ProfileDetail({ voiceId, voiceTab, sources }: { voiceId: string; voiceT
       <Link aria-current={!voiceTab ? "page" : undefined} href={profileHref(voiceId)} scroll={false}>Documents</Link>
       <Link aria-current={voiceTab ? "page" : undefined} href={profileHref(voiceId, "voice")} scroll={false}>Voice &amp; preferences</Link>
     </nav>
-    {voiceTab ? <Evidence voiceId={voiceId} sources={sources} selectDocument={selectDocument} />
-      : <Documents voiceId={voiceId} sources={sources} importing={importing} setImporting={setImporting} openId={openId} setOpenId={setOpenId} />}
+    <div hidden={voiceTab}>
+      <Documents voiceId={voiceId} sources={sources} importing={importing} setImporting={setImporting} openId={openId} setOpenId={setOpenId} />
+    </div>
+    {voiceTab && <Evidence voiceId={voiceId} sources={sources} selectDocument={selectDocument} />}
   </>;
 }
 
