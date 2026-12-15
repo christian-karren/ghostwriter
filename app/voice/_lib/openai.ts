@@ -3,6 +3,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ChatTurn } from "./types";
 import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
+import { styleSpecFeedback, type StyleSpec } from "./styleSpec.mjs";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
@@ -14,7 +15,7 @@ type TransportOptions = {
   maxOutputTokens?: number;
 } & ({ userPrompt: string; messages?: never } | { messages: ChatTurn[]; userPrompt?: never });
 
-type GenerateOptions = TransportOptions & { styleRates?: ReturnType<typeof voicePatternRates> };
+type GenerateOptions = TransportOptions & { styleRates?: ReturnType<typeof voicePatternRates>; styleSpec?: StyleSpec };
 
 export type GenerateResult = {
   text: string;
@@ -34,9 +35,10 @@ function deviceId() {
   }
 }
 
-export async function generateText({ styleRates, ...request }: GenerateOptions): Promise<GenerateResult> {
-  if (styleRates && request.messages) {
-    return generateWithVoiceRetry({ ...request, messages: request.messages }, sendOnce, styleRates);
+export async function generateText({ styleRates, styleSpec, ...request }: GenerateOptions): Promise<GenerateResult> {
+  if ((styleRates || styleSpec) && request.messages) {
+    return generateWithVoiceRetry({ ...request, messages: request.messages }, sendOnce, styleRates ?? [],
+      styleSpec ? (text) => styleSpecFeedback(text, styleSpec) : undefined);
   }
   return sendOnce(request);
 }

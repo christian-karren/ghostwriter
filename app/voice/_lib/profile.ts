@@ -1,13 +1,17 @@
 "use client";
 
 import { generateText } from "./openai";
-import type { Sample, SampleMeta, VoiceId, VoiceProfile } from "./types";
+import type { Sample, SampleMeta, VoiceId, VoiceProfile, WritingFormat } from "./types";
 import { profileRequest } from "./voicePipeline.mjs";
-import { buildScopedProfile, profileFingerprint, sampleFormat } from "./scopedVoice.mjs";
+import { buildScopedProfile, FORMATS, profileFingerprint, sampleFormat } from "./scopedVoice.mjs";
+import { buildStyleSpec, STYLE_SPEC_VERSION, type StyleSpec } from "./styleSpec.mjs";
 export { isProfileStale } from "./scopedVoice.mjs";
 
 const pending = new Map<VoiceId, Promise<ScopedProfile>>();
 type ScopedProfile = Awaited<ReturnType<typeof buildScopedProfile>>;
+type StoredSpec = { fingerprint: string; spec: StyleSpec };
+type ProfileCache = { fingerprint: string; profile: ScopedProfile; specs?: Partial<Record<WritingFormat, StoredSpec>> };
+const cacheKey = (voiceId: VoiceId) => `gw.voice-profile.v2:${voiceId}`;
 
 export function readScopedProfile(voiceId: VoiceId, samples: SampleMeta[]): ScopedProfile | undefined {
   const saved = readCache(voiceId);
@@ -15,17 +19,24 @@ export function readScopedProfile(voiceId: VoiceId, samples: SampleMeta[]): Scop
   return saved.profile;
 }
 
-function readCache(voiceId: VoiceId): { fingerprint: string; profile: ScopedProfile } | undefined {
+function readCache(voiceId: VoiceId): ProfileCache | undefined {
   try {
-    return JSON.parse(localStorage.getItem(`gw.voice-profile.v2:${voiceId}`) ?? "null") ?? undefined;
+    return JSON.parse(localStorage.getItem(cacheKey(voiceId)) ?? "null") ?? undefined;
   } catch {
     return undefined;
   }
 }
 
+export function readStyleSpec(voiceId: VoiceId, format: WritingFormat, samples: SampleMeta[]) {
+  const group = samples.filter((sample) => sampleFormat(sample) === format);
+  const stored = readCache(voiceId)?.specs?.[format];
+  return group.length && stored?.spec.version === STYLE_SPEC_VERSION &&
+    (stored.spec.userEdited || stored.fingerprint === profileFingerprint(group)) ? stored.spec : undefined;
+}
+
 export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[], rebuild = false): Promise<ScopedProfile> {
   const cached = rebuild ? undefined : readScopedProfile(voiceId, samples);
-  if (cached) return cached;
+  if (cached && FORMATS.every((format) => !samples.some((sample) => sampleFormat(sample) === format) || readStyleSpec(voiceId, format, samples))) return cached;
   const running = pending.get(voiceId);
   if (running) {
     await running.catch(() => {});
@@ -33,8 +44,23 @@ export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[], 
   }
 
   const run = (async () => {
-    const profile = await buildScopedProfile(samples, generateText, rebuild ? undefined : readCache(voiceId)?.profile);
-    localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint: profileFingerprint(samples), profile }));
+    const previous = readCache(voiceId);
+    const profile = cached ?? await buildScopedProfile(samples, generateText, rebuild ? undefined : previous?.profile);
+    const specs: ProfileCache["specs"] = {};
+    for (const format of FORMATS) {
+      const group = samples.filter((sample) => sampleFormat(sample) === format && sample.content.trim());
+      const saved = previous?.specs?.[format];
+      if (saved?.spec.userEdited) { specs[format] = saved; continue; }
+      if (!group.length) continue;
+      const fingerprint = profileFingerprint(group);
+      specs[format] = !rebuild && saved?.fingerprint === fingerprint && saved.spec.version === STYLE_SPEC_VERSION
+        ? saved : { fingerprint, spec: await buildStyleSpec(group, format, generateText) };
+    }
+    for (const format of FORMATS) {
+      const latest = readCache(voiceId)?.specs?.[format];
+      if (latest?.spec.userEdited) specs[format] = latest;
+    }
+    localStorage.setItem(cacheKey(voiceId), JSON.stringify({ fingerprint: profileFingerprint(samples), profile, specs }));
     return profile;
   })();
   pending.set(voiceId, run);

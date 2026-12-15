@@ -32,11 +32,13 @@ export function voiceFeedback(text, evidence) {
  * @param {Request} request
  * @param {(request: Request) => Promise<Result>} generate
  * @param {ReturnType<typeof voicePatternRates>} evidence
+ * @param {(text: string) => string[]} [check]
  */
-export async function generateWithVoiceRetry(request, generate, evidence) {
+export async function generateWithVoiceRetry(request, generate, evidence, check = () => []) {
+  const feedback = (/** @type {string} */ text) => [...voiceFeedback(text, evidence), ...check(text)];
   const first = await generate(request);
   if (/^(length|max_tokens)$/i.test(first.finishReason)) return first;
-  const notes = voiceFeedback(first.text, evidence);
+  const notes = feedback(first.text);
   if (!notes.length) return first;
   try {
     const retry = await generate({
@@ -47,7 +49,7 @@ export async function generateWithVoiceRetry(request, generate, evidence) {
       }],
     });
     return retry.text.trim() && !/^(length|max_tokens)$/i.test(retry.finishReason) &&
-      voiceFeedback(retry.text, evidence).length < notes.length ? retry : first;
+      feedback(retry.text).length < notes.length ? retry : first;
   } catch {
     return first;
   }

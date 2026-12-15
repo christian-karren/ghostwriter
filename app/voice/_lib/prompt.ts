@@ -1,6 +1,7 @@
 import type { CanvasSelection, ChatTurn, Sample, Violation, VoiceId, WritingFormat } from "./types";
 import { hydrateSamples, loadCorrections, loadProfile, loadSamples, loadSettings } from "./storage";
-import { readScopedProfile } from "./profile";
+import { readScopedProfile, readStyleSpec } from "./profile";
+import { compileStyleSpec, type StyleSpec } from "./styleSpec.mjs";
 import { draftingGuidance } from "./correctionMemory.mjs";
 import { boundedDraftHistory, draftExamples } from "./draftContext.mjs";
 import { MAX_SENTENCE_WORDS, setStyleEvidence, type LengthFeedback } from "./styleGuard";
@@ -129,6 +130,7 @@ type ScopedDraftRequest = {
   temperature: number;
   maxOutputTokens: number;
   styleRates: ReturnType<typeof voicePatternRates>;
+  styleSpec?: StyleSpec;
 };
 
 export async function buildDraftRequest(opts: {
@@ -161,6 +163,7 @@ export async function prepareDraftRequest(opts: {
   const overlaps = (text: string) => !!heldOut && normalize(text).includes(heldOut);
   const overlapsTraining = samples.some((s) => overlaps(s.content));
   const scoped = overlapsTraining ? undefined : readScopedProfile(voiceId, samples);
+  const styleSpec = overlapsTraining || selection ? undefined : readStyleSpec(voiceId, format, samples);
   const examples = draftExamples(samples.filter((s) => !overlaps(s.content)), format);
   const evidence = [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))];
   if (!heldOut) setStyleEvidence(voiceId, format, evidence);
@@ -171,7 +174,8 @@ export async function prepareDraftRequest(opts: {
     samples: examples,
     core: overlapsTraining || (profile?.profile && overlaps(profile.profile)) ? undefined :
       profile?.userEdited ? profile.profile : scoped?.core ?? profile?.profile,
-    formatProfile: scoped?.formats[format]?.text,
+    formatProfile: styleSpec ? undefined : scoped?.formats[format]?.text,
+    styleSpec: compileStyleSpec(styleSpec),
     lessons, generalGuidance: guidance, selection: Boolean(selection),
   });
   const userPrompt = [
@@ -182,6 +186,7 @@ export async function prepareDraftRequest(opts: {
   return {
     systemPrompt,
     styleRates,
+    styleSpec,
     messages: [...boundedDraftHistory(history), { role: "user", content: userPrompt }],
     temperature: settings.temperature,
     maxOutputTokens: selection ? 2048 : format === "blog" ? 8192 : 2048,
