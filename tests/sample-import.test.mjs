@@ -68,6 +68,15 @@ test("mail headers inside fenced Markdown examples do not make the article an em
   }
 });
 
+test("a leading reply or forward subject can precede the greeting", () => {
+  for (const subject of ["Re: Meeting", "Fwd: Meeting"]) {
+    const body = `${subject}\n\nHi Pat,\n\nFriday works.`;
+    const paste = `${body}\n\n> Old email`;
+    assert.equal(detectFormat(paste), "email");
+    assert.equal(sampleImportContent(paste, detectFormat(paste)), body);
+  }
+});
+
 test("reimport compares cleaned email bodies against old samples with quotes and signatures", () => {
   const content = "Friday works.\n\n> Is Friday okay?\n\n-- \nPat";
   const incoming = sampleImportContent(content, "email");

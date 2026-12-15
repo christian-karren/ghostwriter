@@ -25,7 +25,7 @@ export function detectFormat(text) {
     return "";
   }).join("\n").trimStart();
   if (/^#{1,6}\s/m.test(prose)) return "blog";
-  if (/^(?:hi|hey|hello|dear)\b[^\n]*[,!:][ \t]*\n/i.test(prose) ||
+  if (/^(?:(?:re|fwd):[^\n]*\n\s*)?(?:hi|hey|hello|dear)\b[^\n]*[,!:][ \t]*\n/i.test(prose) ||
     /^(?:From|To|Subject):\s|^(?:Sent from my\b|Get Outlook for\b)/im.test(prose) ||
     prose.split("\n").some(isReplyAttribution)) return "email";
   if (hasFence) return "blog";
