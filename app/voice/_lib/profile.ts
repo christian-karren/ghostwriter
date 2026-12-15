@@ -22,17 +22,17 @@ function readCache(voiceId: VoiceId): { fingerprint: string; profile: ScopedProf
   }
 }
 
-export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[]): Promise<ScopedProfile> {
-  const cached = readScopedProfile(voiceId, samples);
+export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[], rebuild = false): Promise<ScopedProfile> {
+  const cached = rebuild ? undefined : readScopedProfile(voiceId, samples);
   if (cached) return cached;
   const running = pending.get(voiceId);
   if (running) {
     await running.catch(() => {});
-    return refreshScopedProfile(voiceId, samples);
+    return refreshScopedProfile(voiceId, samples, rebuild);
   }
 
   const run = (async () => {
-    const profile = await buildScopedProfile(samples, generateText, readCache(voiceId)?.profile);
+    const profile = await buildScopedProfile(samples, generateText, rebuild ? undefined : readCache(voiceId)?.profile);
     localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint: profileFingerprint(samples), profile }));
     return profile;
   })();
@@ -46,6 +46,7 @@ export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[]):
 
 export async function extractVoiceProfile(opts: {
   samples: Sample[];
+  rebuild?: boolean;
 }): Promise<VoiceProfile> {
   const samples = opts.samples.filter((s) => (s.voiceId ?? "self") === "self");
 
@@ -54,7 +55,7 @@ export async function extractVoiceProfile(opts: {
   }
 
   if (samples.some(sampleFormat)) {
-    const result = await refreshScopedProfile("self", samples);
+    const result = await refreshScopedProfile("self", samples, opts.rebuild);
     return {
       profile: result.core,
       sampleIds: samples.map((s) => s.id),

@@ -173,6 +173,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       const fullSamples = await hydrateSamples(samples);
       const next = await extractVoiceProfile({
         samples: fullSamples,
+        rebuild: true,
       });
       await saveProfile(next, false);
       await refreshProfile();
