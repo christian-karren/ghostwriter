@@ -184,3 +184,17 @@ test("identity actions share as, with and using connectors", () => {
   }
   assert.equal(applyEmailIdentity(draft, source, "Do not sign off using Cheers, Riley."), "Tuesday works.\n\nBest,\nMorgan");
 });
+
+test("signature authorization requires a directive or an assigned field, not a referenced identity", () => {
+  const source = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nBest,\nMorgan" }], "self");
+  const empty = inferEmailIdentity([], "self");
+  const draft = "Tuesday works.\n\nCheers,\nRiley";
+  for (const identity of [source, empty]) {
+    for (const request of ["Do not use this closing Cheers, Riley.", "Close Riley’s account.", "Close with Riley’s account details.", "The closing Cheers, Riley belongs to someone else.", "Closing Cheers, Riley belongs to someone else."]) {
+      assert.equal(applyEmailIdentity(draft, identity, request), "Tuesday works." + (identity.signature ? "\n\n" + identity.signature : ""), request);
+    }
+    for (const request of ["Use this closing Cheers, Riley.", "Signature: Cheers, Riley", "Signature:\nCheers,\nRiley"]) {
+      assert.equal(applyEmailIdentity(draft, identity, request), draft, request);
+    }
+  }
+});
