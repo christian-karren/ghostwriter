@@ -27,3 +27,11 @@ test("Outlook exports keep the body after leading headers but not the quoted thr
   const [pasted] = await parseSentMail(text, senderAddresses("me@example.test"));
   assert.equal(pasted.content, "Friday works.");
 });
+
+test("Markdown quoting an author does not get treated as email", () => {
+  const text = "# Article\n\nOn her blog, Dana wrote:\n\n> A quote worth retaining.";
+  for (const article of [text, text.replace("# Article\n\n", "")]) {
+    assert.equal(detectFormat(article), "blog");
+    assert.equal(sampleImportContent(article, detectFormat(article)), article);
+  }
+});
