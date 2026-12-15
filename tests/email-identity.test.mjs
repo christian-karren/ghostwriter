@@ -82,3 +82,14 @@ test("does not restore a sign-off omitted from a full-email rewrite", () => {
   assert.equal(applyEmailIdentity(rewrite, identity, "Shorten the email and omit the sign-off."), rewrite);
   assert.match(emailIdentityInstruction(identity), /If a sign-off is appropriate.*Respect requests to omit the sign-off/);
 });
+
+test("validates standalone named greetings with titles or no final comma without consuming prose", () => {
+  for (const opening of ["Hi Jordan", "Dear Dr. Patel,", "Hello J. Patel!"]) {
+    const content = opening + "\n\nI’ll send the notes.\n\nBest,\nRiley";
+    const identity = inferEmailIdentity([{ kind: "sent", content }], "self");
+    assert.ok(identity.greeting, opening);
+    assert.equal(applyEmailIdentity(opening + "\n\nTuesday works.", identity), "Tuesday works.", opening);
+    const recipient = opening.replace(/^(?:Hi|Dear|Hello) /, "").replace(/[,!]$/, "");
+    assert.equal(applyEmailIdentity(opening + "\n\nTuesday works.", identity, "Reply to " + recipient), opening + "\n\nTuesday works.");
+  }
+});

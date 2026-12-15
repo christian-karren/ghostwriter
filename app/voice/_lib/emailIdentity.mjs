@@ -1,4 +1,6 @@
-const GREETING = /^(hi|hey|hello|dear)(?:[ \t]+([^\n.,!?;:]{1,50})(?=[,!]$))?([,!])?$/i;
+const GREETING = /^(hi|hey|hello|dear)(?:[ \t]+([^\n]{1,80}?))?([,!])?$/i;
+const RECIPIENT_PART = String.raw`(?:\p{Lu}\.|(?:Jr|Sr)\.|\p{Lu}[\p{L}\p{M}'’-]*)`;
+const RECIPIENT = new RegExp(String.raw`^(?:(?:Dr|Mr|Mrs|Ms|Mx|Prof)\.[ \t]*)?(?:${RECIPIENT_PART}(?:[ \t]+${RECIPIENT_PART}){0,4}|\p{Ll}[\p{Ll}\p{M}'’-]*)$`, "u");
 const CLOSE = /^(?:thanks(?: again)?|thank you|best(?: regards| wishes)?|kind regards|regards|cheers|sincerely|take care|talk soon|warmly|respectfully)(?:[,!])?$/i;
 const NAME = /^\p{Lu}[\p{L}'’.-]{1,24}(?:[ \t]+\p{Lu}[\p{L}'’.-]{1,24})?$/u;
 const MARKED_NAME = /^\p{Lu}[\p{L}'’.-]{1,24}(?:[ \t]+\p{Lu}[\p{L}'’.-]{1,24}){0,4}$/u;
@@ -6,6 +8,13 @@ const NOT_NAME = /^(?:yes|no|ok(?:ay)?|perfect|great|agreed|absolutely|hello|hi|
 const SLOT = /^(?:(?:your|my|their|our|the|client(?:['’]s)?|recipient(?:['’]s)?|sender(?:['’]s)?|customer(?:['’]s)?)\s+)*(?:name|first name|last name|full name|recipient|sender|client|customer|company(?: name)?|organization(?: name)?|business(?: name)?|job title|position|title|location|date|time|date\s*\/\s*time|contact(?: info)?|phone(?: number)?|e-?mail(?: address)?|website|link|url|address|signature|salutation|greeting|subject|topic|product(?: name)?|amount|number|detail[s]?|reason|specifics|tbd|placeholder)$/i;
 const PLACEHOLDER = /\[([^\[\]\n]+)\](?!\(|\[|:)|<([^<>\n]+)>|\{\{([^{}\n]+)\}\}|\{([^{}\n]+)\}/g;
 export const NO_PLACEHOLDERS = "Never output placeholder fields (for example [Your Name], [Company], [Date], or [insert details]). Omit missing information or write around it. Do not copy placeholders from the examples.";
+
+/** @param {string} line */
+function greetingMatch(line) {
+  const match = GREETING.exec(line);
+  const recipient = match?.[2];
+  return match && (!recipient || hasDraftPlaceholder(recipient) || RECIPIENT.test(recipient)) ? match : null;
+}
 
 /** @param {RegExpMatchArray} match */
 function placeholderLabel([, square, angle, template, brace]) {
@@ -69,7 +78,7 @@ export function inferEmailIdentity(samples, voiceId) {
     (s.format === "email" || (!s.format && s.kind === "sent"))).map((s) => s.content.trim()).filter(Boolean))];
   const greetings = own.flatMap((text) => {
     const first = text.split(/\r?\n/, 1)[0].trim();
-    const match = GREETING.exec(first);
+    const match = greetingMatch(first);
     if (!match || (match[2] && hasDraftPlaceholder(match[2]))) return [];
     return [{ word: match[1], punctuation: match[3] ?? "", bare: !match[2] }];
   });
@@ -99,7 +108,7 @@ export function emailIdentityInstruction({ greeting, signature }) {
 /** @param {string} text @param {ReturnType<typeof inferEmailIdentity>} identity @param {string} [userInput] */
 export function applyEmailIdentity(text, { greeting, signature }, userInput = "") {
   const lines = text.trimStart().split(/\r?\n/);
-  const match = GREETING.exec(lines[0]?.trim() ?? "");
+  const match = greetingMatch(lines[0]?.trim() ?? "");
   if (match) {
     lines.shift();
     const name = match[2]?.trim();
