@@ -116,3 +116,23 @@ test("an opening sentence containing a placeholder is preserved for validation, 
   assert.equal(hasDraftPlaceholder(body, false), true);
   assert.equal(applyEmailIdentity("Hi [Recipient],\n\nTuesday works.", identity), "Tuesday works.");
 });
+
+test("explicit recipient and sign-off survive without profile identity", () => {
+  const identity = inferEmailIdentity([], "self");
+  const draft = "Hi Taylor,\n\nTuesday works.\n\nBest,\nRiley";
+  assert.equal(applyEmailIdentity(draft, identity, "Write to Taylor and sign off Best, Riley."), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Write to Taylor. Sign off with ‘Best, Riley’."), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Write to Taylor. My name is Riley."), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Reply to Taylor."), "Hi Taylor,\n\nTuesday works.");
+});
+
+test("explicit identity overrides are distinct from recipients and attached context", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nAll the best,\nAlex" }], "self");
+  const draft = "Dear Taylor,\n\nTuesday works.\n\nBest,\nRiley";
+  const instruction = "Start with Dear Taylor, and sign off Best, Riley.";
+  assert.equal(applyEmailIdentity(draft, identity, instruction), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Email Taylor. Sign off as Riley."), "Hey Taylor!\n\nTuesday works.\n\nAll the best,\nRiley");
+  assert.equal(applyEmailIdentity(draft, identity, instruction, "Reply to Taylor about Riley."), "Hey Taylor!\n\nTuesday works.\n\nAll the best,\nAlex");
+  assert.equal(applyEmailIdentity(draft, identity, "Reply to Taylor. Do not sign off as Riley."), "Hey Taylor!\n\nTuesday works.\n\nAll the best,\nAlex");
+  assert.match(emailIdentityInstruction(identity), /Explicit user instructions.*override these defaults/);
+});

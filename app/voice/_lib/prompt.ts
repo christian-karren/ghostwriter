@@ -28,7 +28,7 @@ type ScopedDraftRequest = {
   temperature: number;
   maxOutputTokens: number;
   styleRates: ReturnType<typeof voicePatternRates>;
-  draftOutput: { format: WritingFormat; emailIdentity?: ReturnType<typeof inferEmailIdentity> };
+  draftOutput: { format: WritingFormat; emailIdentity?: ReturnType<typeof inferEmailIdentity>; emailInstruction?: string };
 };
 
 export async function buildDraftRequest(opts: {
@@ -51,7 +51,8 @@ export async function buildDraftRequest(opts: {
   const samples = await hydrateSamples(metas.filter((s) => (s.voiceId ?? "self") === voiceId));
   const scoped = readScopedProfile(voiceId, samples);
   const examples = draftExamples(samples, format);
-  const emailIdentity = format === "email" && !selection ? inferEmailIdentity(examples, voiceId) : undefined;
+  const emailRevision = format === "email" && !selection && Boolean(canvas.trim());
+  const emailIdentity = format === "email" && !selection && !emailRevision ? inferEmailIdentity(examples, voiceId) : undefined;
   const evidence = [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))];
   const styleRates = voicePatternRates(evidence);
   const { guidance, lessons } = draftingGuidance(corrections, { voiceId, format });
@@ -68,8 +69,9 @@ export async function buildDraftRequest(opts: {
     selection ? `# Selected text\n\n${JSON.stringify(canvas.slice(selection.start, selection.end))}\n\n# Edit instruction\n\n${selection.instruction}` : "",
   ].filter(Boolean).join("\n\n");
   return {
-    systemPrompt: [systemPrompt, NO_PLACEHOLDERS, emailIdentity && emailIdentityInstruction(emailIdentity)].filter(Boolean).join("\n\n"),
-    draftOutput: { format, emailIdentity },
+    systemPrompt: [systemPrompt, NO_PLACEHOLDERS, emailIdentity && emailIdentityInstruction(emailIdentity),
+      emailRevision && "Preserve the existing email's greeting, sender name and sign-off unless the user explicitly asks to change them. Do not reset the writer's edits to profile defaults."].filter(Boolean).join("\n\n"),
+    draftOutput: { format, emailIdentity, emailInstruction: request },
     styleRates,
     messages: [...boundedDraftHistory(history), { role: "user", content: userPrompt }],
     temperature: settings.temperature,
