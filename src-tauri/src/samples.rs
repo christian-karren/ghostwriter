@@ -62,12 +62,22 @@ fn now_ms() -> i64 {
 }
 
 fn short_id_from(uuid: Uuid) -> String {
-    let bytes = uuid.as_bytes();
-    let hex = format!(
-        "{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3]
-    );
-    hex
+    uuid.simple().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samples_with_same_timestamp_have_distinct_filenames() {
+        let first = Uuid::parse_str("01234567-89ab-7000-8000-000000000001").unwrap();
+        let second = Uuid::parse_str("01234567-89ab-7000-8000-000000000002").unwrap();
+        assert_ne!(
+            raw_filename("pasted-writing", &short_id_from(first), "txt"),
+            raw_filename("pasted-writing", &short_id_from(second), "txt"),
+        );
+    }
 }
 
 fn ext_from_mime_or_name(mime: Option<&str>, name: &str) -> String {
