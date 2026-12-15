@@ -1,0 +1,243 @@
+use reqwest::{Client, StatusCode};
+use serde::{Deserialize, Serialize};
+use std::path::Path;
+use std::time::Duration;
+
+use crate::budget::{self, Usage};
+use crate::error::{AppError, AppResult};
+
+const MODEL: &str = "gpt-4.1-mini";
+const URL: &str = "https://api.openai.com/v1/chat/completions";
+const MAX_BODY_BYTES: usize = 256 * 1024;
+const GENERATION_FAILED: AppError =
+    AppError::Drafting("Ghostwriter could not complete this request. Please try again.");
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateInput {
+    system_prompt: String,
+    user_prompt: String,
+    #[serde(default = "default_temperature")]
+    temperature: f64,
+    #[serde(default = "default_max_output_tokens")]
+    max_output_tokens: u64,
+}
+
+fn default_temperature() -> f64 {
+    0.7
+}
+
+fn default_max_output_tokens() -> u64 {
+    2048
+}
+
+#[derive(Serialize)]
+struct Message<'a> {
+    role: &'static str,
+    content: &'a str,
+}
+
+#[derive(Serialize)]
+struct CompletionRequest<'a> {
+    model: &'static str,
+    messages: [Message<'a>; 2],
+    temperature: f64,
+    max_completion_tokens: u64,
+}
+
+impl GenerateInput {
+    pub fn validate(&self) -> AppResult<()> {
+        if self.system_prompt.trim().is_empty()
+            || self.user_prompt.trim().is_empty()
+            || !(0.0..=1.0).contains(&self.temperature)
+            || !(1..=8192).contains(&self.max_output_tokens)
+        {
+            return Err(AppError::Drafting("Invalid generation parameters."));
+        }
+        if serde_json::to_vec(self)?.len() > MAX_BODY_BYTES {
+            return Err(AppError::Drafting("Request is too large."));
+        }
+        Ok(())
+    }
+
+    fn request(&self) -> CompletionRequest<'_> {
+        CompletionRequest {
+            model: MODEL,
+            messages: [
+                Message {
+                    role: "system",
+                    content: &self.system_prompt,
+                },
+                Message {
+                    role: "user",
+                    content: &self.user_prompt,
+                },
+            ],
+            temperature: self.temperature,
+            max_completion_tokens: self.max_output_tokens,
+        }
+    }
+
+    fn estimate(&self) -> Usage {
+        Usage {
+            input: (self.system_prompt.len() + self.user_prompt.len() + 128) as u64,
+            output: self.max_output_tokens,
+        }
+    }
+}
+
+#[derive(Deserialize)]
+struct CompletionUsage {
+    prompt_tokens: u64,
+    completion_tokens: u64,
+}
+
+#[derive(Deserialize)]
+struct CompletionMessage {
+    content: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CompletionChoice {
+    message: Option<CompletionMessage>,
+    finish_reason: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CompletionResponse {
+    model: Option<String>,
+    #[serde(default)]
+    choices: Vec<CompletionChoice>,
+    usage: CompletionUsage,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct GenerateResult {
+    text: String,
+    finish_reason: String,
+    model: String,
+}
+
+pub fn client() -> Result<Client, reqwest::Error> {
+    Client::builder()
+        .timeout(Duration::from_secs(60))
+        .https_only(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .build()
+}
+
+pub async fn generate(
+    client: &Client,
+    ledger: &Path,
+    key: &str,
+    input: GenerateInput,
+) -> AppResult<GenerateResult> {
+    let reservation = budget::reserve(ledger, input.estimate())?;
+    let response = client
+        .post(URL)
+        .bearer_auth(key)
+        .json(&input.request())
+        .send()
+        .await
+        .map_err(|_| GENERATION_FAILED)?;
+    let status = response.status();
+    if !status.is_success() {
+        if status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT {
+            budget::settle(
+                ledger,
+                reservation,
+                Usage {
+                    input: 0,
+                    output: 0,
+                },
+            )?;
+        }
+        if status == StatusCode::UNAUTHORIZED {
+            return Err(AppError::Drafting(
+                "OpenAI rejected your API key. Update it in Settings.",
+            ));
+        }
+        return Err(GENERATION_FAILED);
+    }
+    let result: CompletionResponse = response.json().await.map_err(|_| GENERATION_FAILED)?;
+    budget::settle(
+        ledger,
+        reservation,
+        Usage {
+            input: result.usage.prompt_tokens,
+            output: result.usage.completion_tokens,
+        },
+    )?;
+    let choice = result
+        .choices
+        .into_iter()
+        .next()
+        .ok_or(AppError::Drafting("OpenAI did not return a draft."))?;
+    let text = choice
+        .message
+        .and_then(|message| message.content)
+        .unwrap_or_default();
+    if text.trim().is_empty() {
+        return Err(AppError::Drafting("OpenAI did not return a draft."));
+    }
+    let finish_reason = match choice.finish_reason.as_deref() {
+        Some("length") => "LENGTH".to_owned(),
+        _ => choice.finish_reason.unwrap_or_default(),
+    };
+    Ok(GenerateResult {
+        text: text.trim().to_owned(),
+        finish_reason,
+        model: result.model.unwrap_or_else(|| MODEL.to_owned()),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+
+    #[test]
+    fn completion_request_matches_proxy_defaults_and_message_order() {
+        let input: GenerateInput = serde_json::from_value(json!({
+            "systemPrompt": "System",
+            "userPrompt": "Résumé"
+        }))
+        .unwrap();
+        input.validate().unwrap();
+        assert_eq!(
+            serde_json::to_value(input.request()).unwrap(),
+            json!({
+                "model": "gpt-4.1-mini",
+                "messages": [
+                    { "role": "system", "content": "System" },
+                    { "role": "user", "content": "Résumé" }
+                ],
+                "temperature": 0.7,
+                "max_completion_tokens": 2048
+            })
+        );
+        assert_eq!(input.estimate().input, 142);
+        assert_eq!(input.estimate().output, 2048);
+    }
+
+    #[test]
+    fn custom_parameters_are_forwarded_only_within_proxy_limits() {
+        let mut input: GenerateInput = serde_json::from_value(json!({
+            "systemPrompt": "System",
+            "userPrompt": "Draft",
+            "temperature": 0.25,
+            "maxOutputTokens": 8192
+        }))
+        .unwrap();
+        input.validate().unwrap();
+        let request = input.request();
+        assert_eq!(request.temperature, 0.25);
+        assert_eq!(request.max_completion_tokens, 8192);
+        input.max_output_tokens = 8193;
+        assert!(input.validate().is_err());
+        input.max_output_tokens = 8192;
+        input.user_prompt = "x".repeat(MAX_BODY_BYTES);
+        assert!(input.validate().is_err());
+    }
+}

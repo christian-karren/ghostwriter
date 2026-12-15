@@ -2,7 +2,20 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
-Ghostwriter drafts replies and other writing using your sent writing as style examples. The browser and desktop app always use the same proxy, so you do not need to enter a key in either app.
+Ghostwriter drafts replies and other writing using your sent writing as style examples.
+
+### macOS app
+
+On a Mac, install [Node.js](https://nodejs.org/) 22.18 or newer and [Rust](https://rustup.rs/), then install the Xcode command-line tools with `xcode-select --install` if needed. From the repository, run:
+
+```bash
+npm ci
+npm run tauri:build
+```
+
+The build writes `Ghostwriter.app` and a `.dmg` under `src-tauri/target/release/bundle/`. Open the disk image, drag **Ghostwriter** into **Applications**, and launch it. In **Settings → AI drafting**, save your OpenAI API key once; you can replace or remove it there. The key stays in macOS Keychain, and the app handles requests to OpenAI itself. You don't need a browser, localhost server, or separate proxy. The desktop app uses `gpt-4.1-mini`, with a $3.50 cumulative estimated spend cap and a 100-request / 200,000-token UTC-day cap persisted in app data.
+
+### Browser development
 
 Install dependencies with `npm ci` (Node.js 22.18 or newer). Run the local proxy in a separate terminal with `OPENAI_API_KEY` supplied by your environment or secret manager:
 
@@ -26,7 +39,7 @@ Open [http://localhost:3000/voice/](http://localhost:3000/voice/). Use **Samples
 
 ### Proxy configuration
 
-- `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL`: frontend build-time URL, defaults to `http://127.0.0.1:8787`; applies to web and Tauri. Set `GW_PROXY_PORT` and `GW_ALLOWED_ORIGINS` on the proxy if using different local ports or origins.
+- `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL`: browser frontend build-time URL, defaults to `http://127.0.0.1:8787`. Set `GW_PROXY_PORT` and `GW_ALLOWED_ORIGINS` on the proxy if using different local ports or origins.
 - `GW_MODEL`: defaults to `gpt-4.1-mini`. For other compatible chat models, also set `GW_INPUT_USD_PER_M` and `GW_OUTPUT_USD_PER_M`.
 - `GW_DAILY_REQUESTS` and `GW_DAILY_TOKENS`: defaults to 100 calls and 200,000 combined tokens per UTC day. Device IDs are anonymous, with an IP ceiling to prevent resets from bypassing the local cap. Draft, profile and rewrite calls all count.
 - `GW_MAX_SPEND_USD`: defaults to $3.50 across requests and restarts; `GW_USAGE_FILE` defaults to `.ghostwriter-usage.json`. Use one proxy process per ledger. The proxy reserves an upper estimate before forwarding, then reconciles with the API's reported tokens; unresolved requests retain the reservation. Usage logs do not contain drafts, prompts, or keys.

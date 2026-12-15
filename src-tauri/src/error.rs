@@ -20,6 +20,9 @@ pub enum AppError {
     #[error("invalid input: {0}")]
     Invalid(String),
 
+    #[error("{0}")]
+    Drafting(&'static str),
+
     #[error("user edited file conflict: {0}")]
     UserEdited(String),
 }

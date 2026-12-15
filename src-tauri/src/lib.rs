@@ -1,15 +1,17 @@
 mod atomic;
+mod budget;
 mod corrections;
 mod error;
 mod hash;
 mod history;
+mod openai;
 mod paths;
 mod samples;
 mod secrets;
 mod settings;
 mod voice;
 
-use tauri::AppHandle;
+use tauri::{AppHandle, State};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{AppError, AppResult};
@@ -19,6 +21,35 @@ async fn root(app: &AppHandle) -> AppResult<DataRoot> {
     let r = DataRoot::resolve(app)?;
     r.ensure_all().await?;
     Ok(r)
+}
+
+#[tauri::command]
+async fn has_openai_key() -> AppResult<bool> {
+    Ok(secrets::openai_key()?.is_some())
+}
+
+#[tauri::command]
+async fn save_openai_key(key: String) -> AppResult<()> {
+    secrets::save_openai_key(&key)
+}
+
+#[tauri::command]
+async fn remove_openai_key() -> AppResult<()> {
+    secrets::remove_openai_key()
+}
+
+#[tauri::command]
+async fn generate_text(
+    app: AppHandle,
+    client: State<'_, reqwest::Client>,
+    input: openai::GenerateInput,
+) -> AppResult<openai::GenerateResult> {
+    input.validate()?;
+    let key = secrets::openai_key()?.ok_or(AppError::Drafting(
+        "Add your OpenAI API key in Settings to use AI drafting.",
+    ))?;
+    let ledger = root(&app).await?.0.join("openai-usage.json");
+    openai::generate(&client, &ledger, &key, input).await
 }
 
 #[tauri::command]
@@ -154,6 +185,7 @@ async fn open_data_dir(app: AppHandle) -> AppResult<()> {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .manage(openai::client().expect("failed to initialize OpenAI HTTP client"))
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -167,7 +199,7 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
-                let _ = secrets::delete_key();
+                let _ = secrets::delete_legacy_key();
                 if let Ok(r) = DataRoot::resolve(&handle) {
                     if let Err(e) = r.ensure_all().await {
                         log::error!("failed to ensure data dir: {e}");
@@ -180,6 +212,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            has_openai_key,
+            save_openai_key,
+            remove_openai_key,
+            generate_text,
             list_samples,
             read_sample,
             add_sample,
