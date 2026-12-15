@@ -62,3 +62,26 @@ test("proxy invokes stubbed OpenAI once and refuses a new device on the same cap
   assert.equal(logs[0].output, 3);
   assert.ok(logs[0].estimatedCost > 0);
 });
+
+test("an explicit upstream rejection releases spend and token reservations", async (t) => {
+  const budget = createBudget({ dailyRequests: 10, dailyTokens: 200, maxSpend: 0.0002, rates: DEFAULT_RATES });
+  let calls = 0;
+  const generate = createOpenAI({
+    key: "stub-key",
+    fetchImpl: async () => ++calls === 1
+      ? new Response(null, { status: 401 })
+      : Response.json({ choices: [{ message: { content: "hey" } }], usage: { prompt_tokens: 10, completion_tokens: 1 } }),
+  });
+  const proxy = createProxy({ budget, generate, log: () => {} });
+  proxy.listen(0, "127.0.0.1");
+  t.after(() => proxy.close());
+  await once(proxy, "listening");
+  const send = () => fetch(`http://127.0.0.1:${proxy.address().port}/draft`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ systemPrompt: "Write.", userPrompt: "Reply.", maxOutputTokens: 50 }),
+  });
+  assert.equal((await send()).status, 502);
+  assert.equal((await send()).status, 200);
+  assert.equal(calls, 2);
+});
