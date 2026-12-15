@@ -19,8 +19,8 @@ export function isMbox(source) {
 /** @param {string} source */
 export function hasLeadingMailHeaders(source) {
   const [headers] = source.trimStart().replace(/\r\n?/g, "\n").split(/\n[ \t]*\n/, 1);
-  const lines = headers.split("\n");
-  return lines.every((line, index) => /^[\w-]+:/.test(line) || (index > 0 && /^[ \t]/.test(line))) &&
+  const lines = headers.replace(/\n[ \t]+/g, " ").split("\n");
+  return lines.every((line) => /^[\w-]+:/.test(line)) &&
     lines.some((line) => /^From:[ \t]*\S/i.test(line)) &&
     lines.filter((line) => /^[\w-]+:/.test(line)).length > 1;
 }

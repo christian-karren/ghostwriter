@@ -34,6 +34,12 @@ test("machine guidance becomes invalid when a source is deleted, including a con
   assert.equal(hasCurrentSources([correction], []), true);
 });
 
+test("learned author corrections do not override the author's source-led style", () => {
+  const voiceId = "author:other";
+  const log = { corrections: [{ ...correction, voiceId }], digest: "" };
+  assert.doesNotMatch(prompt(log, { voiceId, format: "blog" }), /Open with the tradeoff/);
+});
+
 test("old studio lessons fill in when no shared digest has been saved", () => {
   const log = { corrections: [{...correction, voiceId: undefined, format: undefined}], digest: "" };
   const scope = { voiceId: "self", format: "email" };
