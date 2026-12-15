@@ -17,7 +17,15 @@ export function detectFormat(text) {
 
 /** @param {string} text @param {string} format */
 export function sampleImportContent(text, format) {
-  return format === "email" ? stripSentBody(text) : text.trim();
+  const content = text.trim();
+  if (format !== "email") return content;
+  const normalized = content.replace(/\r\n?/g, "\n");
+  const separator = normalized.indexOf("\n\n");
+  const headers = separator < 0 ? "" : normalized.slice(0, separator);
+  const outlookExport = /^From:/i.test(headers) &&
+    /^(?:Sent|Date):/im.test(headers) && /^To:/im.test(headers) && /^Subject:/im.test(headers) &&
+    headers.split("\n").every((line) => /^(?:[\w-]+:|[ \t])/.test(line));
+  return stripSentBody(outlookExport ? normalized.slice(separator + 2) : normalized);
 }
 
 /** @param {string} text */

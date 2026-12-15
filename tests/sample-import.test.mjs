@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { authorSlug, detectFormat, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
+import { parseSentMail, senderAddresses } from "../app/voice/_lib/sentMail.mjs";
 
 test("author voice slugs preserve non-Latin names and existing Latin normalization", () => {
   assert.equal(authorSlug("  宮崎 駿  "), "宮崎-駿");
@@ -17,4 +18,12 @@ test("inferred and manually selected email imports keep only authored text", () 
   assert.equal(detectFormat(ambiguous), "blog");
   assert.equal(sampleImportContent(ambiguous, "email"), "Friday works.");
   assert.equal(sampleImportContent(ambiguous, "blog"), ambiguous);
+});
+
+test("Outlook exports keep the body after leading headers but not the quoted thread", async () => {
+  const text = "From: Me <me@example.test>\r\nSent: Friday\r\nTo: Pat\r\nSubject: Meeting\r\n\r\nFriday works.\r\n\r\nFrom: Pat\r\nSent: Thursday\r\nTo: Me\r\nSubject: Meeting\r\n\r\nDoes Friday work?";
+  assert.equal(detectFormat(text), "email");
+  assert.equal(sampleImportContent(text, "email"), "Friday works.");
+  const [pasted] = await parseSentMail(text, senderAddresses("me@example.test"));
+  assert.equal(pasted.content, "Friday works.");
 });
