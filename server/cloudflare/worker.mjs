@@ -16,7 +16,7 @@ export function limits(env) {
   const spend = Math.floor(positive(env.GW_MAX_SPEND_USD, 3.5, false) * 1e9);
   if (!Number.isSafeInteger(spend)) throw new Error("Invalid service limits.");
   return {
-    requests: positive(env.GW_DAILY_REQUESTS, 10), tokens: positive(env.GW_DAILY_TOKENS, 20_000),
+    requests: positive(env.GW_DAILY_REQUESTS, 10), tokens: positive(env.GW_DAILY_TOKENS, 100_000),
     ipRequests: positive(env.GW_IP_DAILY_REQUESTS, 100), ipTokens: positive(env.GW_IP_DAILY_TOKENS, 200_000), spend,
   };
 }

@@ -10,10 +10,10 @@ OpenAI is separately paid from the approved budget. Defaults:
 
 | Scope | Requests per UTC day | Combined tokens per UTC day |
 | --- | ---: | ---: |
-| Installation | 10 | 20,000 |
+| Installation | 10 | 100,000 |
 | IP address | 100 | 200,000 |
 
-The global pool is a **$3.50 cumulative cutoff**, not a monthly allowance. Outstanding requests reserve conservative UTF-8 byte-based input estimates plus maximum requested output, so a large request can be rejected before actual token usage reaches its daily limit. All draft/profile/rewrite calls share caps, including automatic retries. At current configured rates ($0.40/M input, $1.60/M output), the installation token ceiling is at most $0.032/day of model usage, with the global pool taking precedence. Do not change the model without updating reservation prices.
+The global pool is a **$3.50 cumulative cutoff**, not a monthly allowance. Outstanding requests reserve conservative UTF-8 byte-based input estimates plus maximum requested output, so a large request can be rejected before actual token usage reaches its daily limit. All draft/profile/rewrite calls share caps, including automatic retries. At current configured rates ($0.40/M input, $1.60/M output), the installation token ceiling is at most $0.16/day of model usage, with the global pool taking precedence. Do not change the model without updating reservation prices.
 
 **These are anonymous installation/IP limits, not authenticated per-user quotas.** Resetting an installation ID bypasses its individual counter but not the IP ceiling or global pool. CORS is not authentication. Public production launch needs an identity decision; Chief of Staff must explicitly approve any limited preview before deployment.
 

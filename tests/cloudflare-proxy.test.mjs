@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import worker, { QuotaLedger, estimate, limits } from "../server/cloudflare/worker.mjs";
+import { buildScopedProfile, scopedSystemPrompt } from "../app/voice/_lib/scopedVoice.mjs";
 
 class Storage {
   values = new Map();
@@ -136,4 +137,19 @@ test("reservations use UTF-8 byte upper bounds and invalid limits fail closed", 
   assert.throws(() => limits({ GW_DAILY_REQUESTS: "NaN" }));
   assert.throws(() => limits({ GW_DAILY_TOKENS: "-1" }));
   assert.throws(() => limits({ GW_MAX_SPEND_USD: "Infinity" }));
+});
+
+test("default hosted allowance admits a four-exemplar blog and ten-article profile analysis", async () => {
+  const s = setup();
+  const samples = Array.from({ length: 10 }, (_, index) => ({ id: String(index), format: "blog", content: String(index) + " A concrete example makes an argument legible.".repeat(100) }));
+  const blog = { systemPrompt: scopedSystemPrompt({ format: "blog", samples, query: "Write a post" }), userPrompt: "Write a short post.", maxOutputTokens: 8192 };
+  const reservation = estimate(blog);
+  assert.ok(reservation.input + reservation.output > 20_000, "This normal request cannot fit the original proposed cap");
+  assert.equal((await s.ledger.fetch(request("draft", blog))).status, 200);
+  await buildScopedProfile(samples, async (input) => {
+    const result = await s.ledger.fetch(request("profile", input));
+    assert.equal(result.status, 200, "Full source analysis must not be permanently quota-blocked");
+    return result.json();
+  });
+  assert.equal(s.calls.length, 3);
 });
