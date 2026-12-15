@@ -59,10 +59,10 @@ export function renderStructuredEmail(raw, identity, instruction, recipientConte
         part.source === "profile" && key !== "recipient" && value(part.quote) === value(defaults[/** @type {keyof typeof defaults} */ (key)] ?? ""))) throw new Error(UNSUPPORTED);
   }
   const { salutation, recipient, closing, sender } = email;
-  if ((recipient.text && !salutation.text) || (!salutation.text && email.greetingPunctuation) ||
+  if ((!salutation.text && !recipient.text && email.greetingPunctuation) ||
     (salutation.source === "profile" && !recipient.text && !identity.greeting?.bare) ||
     (salutation.source === "default" && !recipient.text)) throw new Error(UNSUPPORTED);
-  const greeting = salutation.text ? [salutation.text, recipient.text].filter(Boolean).join(" ") + email.greetingPunctuation : "";
+  const greeting = salutation.text || recipient.text ? [salutation.text, recipient.text].filter(Boolean).join(" ") + email.greetingPunctuation : "";
   const signature = [closing.text, sender.text].filter(Boolean).join("\n");
   const text = [greeting, email.body.trim(), signature].filter(Boolean).join("\n\n");
   if (!text) throw new Error(INVALID);

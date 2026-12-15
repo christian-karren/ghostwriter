@@ -77,6 +77,14 @@ test("a generic fallback greeting requires an explicit recipient and no profile 
   assert.throws(() => renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Write an email."), /identity not supported/);
 });
 
+test("an explicitly named-only greeting needs no invented salutation", () => {
+  const identity = inferEmailIdentity([], "self");
+  const response = email({ recipient: part("Taylor"), greetingPunctuation: "," });
+  assert.equal(renderStructuredEmail(JSON.stringify(response), identity, "Open with only Taylor, then the body."), "Taylor,\n\nTuesday works.");
+  response.recipient = part();
+  assert.throws(() => renderStructuredEmail(JSON.stringify(response), identity, "Write it."), /identity not supported/);
+});
+
 test("sent-mail cleanup retains an authored closing above an automated footer", () => {
   const content = stripSentBody("Hey Jamie!\n\nI’ll call tomorrow.\n\nBest,\nRiley\n\n-- \nTitle and phone\n");
   assert.doesNotMatch(content, /Title and phone/);
