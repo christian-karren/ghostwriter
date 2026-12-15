@@ -208,7 +208,7 @@ test("individual analysis batches survive multiple daily quota resets", async (t
     return body;
   };
   await assert.rejects(buildScopedProfile(samples, generate, undefined, checkpoint), /daily/);
-  assert.equal(saved.pending.notes.length, 2);
+  assert.equal(saved.pending.blog.notes.length, 2);
   today += 86_400_000;
   await assert.rejects(buildScopedProfile(samples, generate, saved, checkpoint), /daily/);
   assert.ok(saved.formats.blog);

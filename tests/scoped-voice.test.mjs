@@ -49,7 +49,7 @@ test("resumed analysis invalidates changed batches but retains unrelated complet
     return { text: "Old partial batch." };
   }, previous, (profile) => { saved = structuredClone(profile); }), /quota/);
   assert.deepEqual(saved.formats.blog, previous.formats.blog);
-  assert.equal(saved.pending.notes.length, 1);
+  assert.equal(saved.pending.email.notes.length, 1);
   changed[0] = { ...changed[0], content: "Newest email." };
   const requests = [];
   await buildScopedProfile(changed, async (request) => {
@@ -58,6 +58,32 @@ test("resumed analysis invalidates changed batches but retains unrelated complet
   }, saved);
   assert.equal(requests[0].examples[0], "Newest email.");
   assert.equal(requests.some((request) => request.format === "blog"), false);
+});
+
+test("new work in one format cannot erase another format's unfinished batches", async () => {
+  const samples = [{ id: "email", format: "email", content: "Original email." },
+    ...Array.from({ length: 36 }, (_, i) => ({ id: `blog-${i}`, format: "blog", content: `Article ${i}.` }))];
+  let saved;
+  let remaining = 3;
+  const checkpoint = (profile) => { saved = structuredClone(profile); };
+  const limited = async () => {
+    if (remaining-- === 0) throw new Error("quota");
+    return { text: "Saved notes." };
+  };
+  await assert.rejects(buildScopedProfile(samples, limited, undefined, checkpoint), /quota/);
+  const oldBlog = saved.pending.blog;
+  assert.equal(oldBlog.notes.length, 2);
+  const changed = [...Array.from({ length: 25 }, (_, i) => ({ id: `email-${i}`, format: "email", content: `New email ${i}.` })), ...samples.slice(1)];
+  remaining = 4;
+  await assert.rejects(buildScopedProfile(changed, limited, saved, checkpoint), /quota/);
+  assert.deepEqual(saved.pending.blog, oldBlog);
+  const requests = [];
+  await buildScopedProfile(changed, async (request) => {
+    requests.push(JSON.parse(request.userPrompt));
+    return { text: "New notes." };
+  }, saved);
+  assert.equal(requests.length, 3, "Only the last blog batch, merge and core remain");
+  assert.equal(requests[0].examples[0], "Article 24.");
 });
 
 test("formatting an existing sample invalidates a legacy profile with the same IDs", () => {
