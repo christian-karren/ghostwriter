@@ -193,6 +193,7 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
         if (status?.existingVoice) setStatus(undefined);
       }} />}
       {voice !== "self" && voice !== "new" && <GhostButton onClick={() => void build()} disabled={busy}>Build author profile</GhostButton>}
+      {targetVoice === "new" && voice !== "new" && <GhostButton disabled={busy} onClick={() => { setVoice("new"); setStatus(undefined); }}>Change author</GhostButton>}
     </div>}
     <label className="dropzone block cursor-pointer px-4 py-6 text-center" htmlFor={`${id}-files`}
       onDragOver={(event) => event.preventDefault()} onDrop={(event) => {
