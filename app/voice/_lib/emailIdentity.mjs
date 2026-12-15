@@ -146,16 +146,17 @@ export function applyEmailIdentity(text, { greeting, signature }, userInput = ""
   const draft = lines.join("\n").trim();
   const ending = closingLines(draft, signature.split("\n").at(-1) ?? "");
   const body = ending.body.trim();
+  const last = signature.split("\n").at(-1) ?? "";
+  const sourceClose = CLOSE.test(last) ? last : signature.split("\n").slice(0, -1).join("\n");
+  const sourceName = CLOSE.test(last) ? "" : last;
   const suppliedSignature = ending.name && requestedIdentity([ending.close, ending.name].filter(Boolean).join("\n"), instruction, "signature");
   const suppliedName = ending.name && (suppliedSignature || requestedIdentity(ending.name, instruction, "signature"));
   const suppliedClose = ending.close && (suppliedSignature || requestedIdentity(ending.close, instruction, "signature"));
   if (body && (suppliedName || suppliedClose)) {
-    const last = signature.split("\n").at(-1) ?? "";
-    const sourceClose = CLOSE.test(last) ? last : signature.split("\n").slice(0, -1).join("\n");
-    const sourceName = CLOSE.test(last) ? "" : last;
-    const close = suppliedClose ? ending.close : sourceClose || (!signature ? ending.close : "");
-    const name = suppliedName ? ending.name : sourceName;
+    const close = ending.close ? suppliedClose ? ending.close : sourceClose || (!signature ? ending.close : "") : "";
+    const name = ending.name ? suppliedName ? ending.name : sourceName : "";
     return body + "\n\n" + [close, name].filter(Boolean).join("\n");
   }
-  return body && signature && ending.body !== draft ? body + "\n\n" + signature : body;
+  const normalized = ending.close && !ending.name ? sourceClose : signature;
+  return body && normalized && ending.body !== draft ? body + "\n\n" + normalized : body;
 }

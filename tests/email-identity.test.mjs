@@ -136,3 +136,12 @@ test("explicit identity overrides are distinct from recipients and attached cont
   assert.equal(applyEmailIdentity(draft, identity, "Reply to Taylor. Do not sign off as Riley."), "Hey Taylor!\n\nTuesday works.\n\nAll the best,\nAlex");
   assert.match(emailIdentityInstruction(identity), /Explicit user instructions.*override these defaults/);
 });
+
+test("identity normalization never fills an omitted component in an explicit ending", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nRiley" }], "self");
+  const unsigned = "Tuesday works.\n\nCheers,";
+  assert.equal(applyEmailIdentity(unsigned, identity, "End with Cheers, and do not add a name."), unsigned);
+  const nameOnly = "Tuesday works.\n\nRiley";
+  assert.equal(applyEmailIdentity(nameOnly, identity, "Sign off with Riley only."), nameOnly);
+  assert.equal(applyEmailIdentity("Tuesday works.\n\nBest,", identity, "Reply without adding my name."), "Tuesday works.\n\nBest,");
+});
