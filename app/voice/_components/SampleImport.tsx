@@ -46,7 +46,7 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
   const [voices, setVoices] = useState<Awaited<ReturnType<typeof listVoices>>>([]);
   const [busy, setBusy] = useState(false);
   const running = useRef(false);
-  const [status, setStatus] = useState<{ error?: boolean; text: string }>();
+  const [status, setStatus] = useState<{ error?: boolean; text: string; existingVoice?: string }>();
   const pastedMail = isMbox(paste) || hasLeadingMailHeaders(paste);
   const needsSender = files.some((file) => /\.(eml|mbox)$/i.test(file.name)) || pastedMail;
 
@@ -120,6 +120,10 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
     try {
       const matching = (await loadSamples()).filter((s) => (s.voiceId ?? "self") === voiceId);
       if (voice === "new" && matching.length) {
+        if (targetVoice === "new") {
+          setStatus({ error: true, text: "An author profile with this name already exists.", existingVoice: voiceId });
+          return;
+        }
         setVoices(await listVoices());
         throw new Error("An author voice with this name already exists. Select it or enter a different name.");
       }
@@ -184,7 +188,10 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
         <option value="new">New author voice…</option>
       </select>
       </>}
-      {voice === "new" && <input className={inputClass} aria-label="Author name" placeholder="Author name" value={name} disabled={busy} onChange={(event) => setName(event.target.value)} />}
+      {voice === "new" && <input className={inputClass} aria-label="Author name" placeholder="Author name" value={name} disabled={busy} onChange={(event) => {
+        setName(event.target.value);
+        if (status?.existingVoice) setStatus(undefined);
+      }} />}
       {voice !== "self" && voice !== "new" && <GhostButton onClick={() => void build()} disabled={busy}>Build author profile</GhostButton>}
     </div>}
     <label className="dropzone block cursor-pointer px-4 py-6 text-center" htmlFor={`${id}-files`}
@@ -217,6 +224,13 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
       </div>)}
       <PrimaryButton disabled={busy || (voice === "new" && !name.trim())} onClick={() => void save()}>Save {entries.length} sample{entries.length === 1 ? "" : "s"}</PrimaryButton>
     </div>}
-    {status && <Banner tone={status.error ? "error" : "info"}>{status.text}</Banner>}
+    {status && <Banner tone={status.error ? "error" : "info"}><div>
+      {status.text}
+      {status.existingVoice && <GhostButton disabled={busy || !entries.length} onClick={() => {
+        if (!status.existingVoice) return;
+        setVoice(status.existingVoice);
+        setStatus({ text: "The reviewed batch is ready to save to the existing author profile." });
+      }}>Use existing profile</GhostButton>}
+    </div></Banner>}
   </Card>;
 }
