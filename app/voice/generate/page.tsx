@@ -45,7 +45,7 @@ export default function WritingStudio() {
   const uploadInFlight = useRef(false);
 
   useEffect(() => { listVoices().then(setVoices).catch(() => {}); }, [samples]);
-  useEffect(() => { setSelection(null); setError(""); setFeedback(""); }, [draft?.id]);
+  useEffect(() => { setSelection(null); setError(""); setFeedback(""); setFocus(false); }, [draft?.id]);
   useEffect(() => { transcript.current?.scrollTo({ top: transcript.current.scrollHeight, behavior: "smooth" }); }, [draft?.turns.length, busyId]);
 
   async function requestDraft(instruction?: string) {
@@ -139,7 +139,7 @@ export default function WritingStudio() {
       {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
   </div>;
 
-  return <div className={`studio-workspace studio-restrained ${documentOpen ? "studio-has-document" : "studio-is-new"} ${focus ? "studio-focus" : ""}`}>
+  return <div className={`studio-workspace studio-restrained ${documentOpen ? "studio-has-document" : "studio-is-new"} ${focus && documentOpen ? "studio-focus" : ""}`}>
     <header className="studio-taskbar">
       <input aria-label="Draft title" value={draft.title} maxLength={100} onChange={(e) => edit(draft.id, (d) => ({ ...d, title: e.target.value, updatedAt: Date.now() }))} />
       {documentOpen && <div className="studio-finish-actions"><button disabled={!hasDraft} onClick={() => void complete("copy")}>Copy</button><button disabled={!hasDraft} onClick={() => void complete("export")}>Export</button>
