@@ -1,7 +1,7 @@
 "use client";
 
 import { generateText } from "./openai";
-import type { Sample, VoiceId, VoiceProfile } from "./types";
+import type { Sample, SampleMeta, VoiceId, VoiceProfile } from "./types";
 import { profileRequest } from "./voicePipeline.mjs";
 import { buildScopedProfile, profileFingerprint, sampleFormat } from "./scopedVoice.mjs";
 export { isProfileStale } from "./scopedVoice.mjs";
@@ -9,7 +9,7 @@ export { isProfileStale } from "./scopedVoice.mjs";
 const pending = new Map<VoiceId, Promise<ScopedProfile>>();
 type ScopedProfile = Awaited<ReturnType<typeof buildScopedProfile>>;
 
-export function readScopedProfile(voiceId: VoiceId, samples: Sample[]): ScopedProfile | undefined {
+export function readScopedProfile(voiceId: VoiceId, samples: SampleMeta[]): ScopedProfile | undefined {
   const saved = readCache(voiceId);
   if (!saved || saved.fingerprint !== profileFingerprint(samples)) return undefined;
   return saved.profile;

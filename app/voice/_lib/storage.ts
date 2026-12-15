@@ -2,6 +2,7 @@
 
 import * as tauriBackend from "./backends/tauri";
 import * as webBackend from "./backends/web";
+import { profileName } from "./profileLibrary.mjs";
 import type { Sample, SampleMeta, VoiceId, WritingFormat } from "./types";
 
 export function isTauriEnv(): boolean {
@@ -42,7 +43,7 @@ export async function listVoices(): Promise<{ id: VoiceId; name: string; formats
   }
   return [...voices].map(([id, formats]) => ({
     id,
-    name: id === "self" ? "My voice" : id.replace(/^author:/, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+    name: profileName(id),
     formats: [...formats],
   }));
 }

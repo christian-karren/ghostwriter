@@ -28,7 +28,7 @@ export function draftingGuidance(log, { voiceId, format, heldOut = "" }) {
   const guidance = !containsHoldout(log.digest) && (log.digestUserEdited || (voiceId === "self" && !holdout))
     ? log.digest.trim() : "";
   const lessons = log.corrections
-    .filter((c) => (c.voiceId ?? "self") === voiceId &&
+    .filter((c) => voiceId === "self" && (c.voiceId ?? "self") === voiceId &&
       (c.format === format || (!c.format && voiceId === "self" && !guidance && !log.digestUserEdited)) &&
       !containsHoldout(c.draft) && !containsHoldout(c.rewrite))
     .slice(0, 25).flatMap((c) => c.lessons.filter((lesson) => !containsHoldout(lesson)));

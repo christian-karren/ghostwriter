@@ -1,0 +1,14 @@
+/** @param {string} voiceId */
+export function profileName(voiceId) {
+  return voiceId === "self" ? "My voice" : voiceId.replace(/^author:/, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
+}
+
+/** @param {{voiceId?: string}[]} samples */
+export function profileIds(samples) {
+  return [...new Set(["self", ...samples.flatMap(({ voiceId }) => voiceId?.startsWith("author:") ? [voiceId] : [])])];
+}
+
+/** @param {string} voiceId @param {"voice"} [tab] */
+export function profileHref(voiceId, tab) {
+  return `/voice/profiles?voice=${encodeURIComponent(voiceId)}${tab ? "&tab=" + tab : ""}`;
+}
