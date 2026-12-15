@@ -86,6 +86,29 @@ test("Markdown connector punctuation delimits an exact recipient quote", () => {
   );
 });
 
+test("quoted Markdown recipients retain the supplied profile envelope", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Quinn!\n\nReady.\n\nBest,\nRiley" }], "self");
+  for (const source of ["request", "context"]) for (const marker of ["_", "__", "___"]) for (const [open, close] of [["'", "'"], ["‘", "’"]]) {
+    const instruction = `Reply to ${marker}${open}Anne${close}${marker}.`;
+    const response = email({ salutation: part("Hey", "profile"), recipient: part("Anne", source), greetingPunctuation: "!", closing: part("Best,", "profile"), sender: part("Riley", "profile") });
+    assert.equal(renderStructuredEmail(JSON.stringify(response), identity, source === "request" ? instruction : "Write a reply.", source === "context" ? instruction : ""), "Hey Anne!\n\nTuesday works.\n\nBest,\nRiley");
+  }
+});
+
+test("missing word-segmentation API retains conservative literal validation", () => {
+  const segmenter = Intl.Segmenter;
+  Intl.Segmenter = undefined;
+  try {
+    const identity = inferEmailIdentity([], "self");
+    const response = email({ salutation: part("Dear"), recipient: part("Anne"), greetingPunctuation: "," });
+    assert.equal(renderStructuredEmail(JSON.stringify(response), identity, "Reply to _‘Anne’_. Use Dear."), "Dear Anne,\n\nTuesday works.");
+    for (const name of ["McAnne", "Anne-Marie"]) assert.throws(() => renderStructuredEmail(JSON.stringify(response), identity, `Reply to ${name}. Use Dear.`), /identity not supported/);
+    assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender: part("Gal") })), identity, "Sign as Gal·la."), /identity not supported/);
+  } finally {
+    Intl.Segmenter = segmenter;
+  }
+});
+
 test("unsupported names, attached-context quotes and invented profile values reject rather than rewrite", () => {
   const identity = inferEmailIdentity([{ kind: "sent", content: "Ready.\n\nBest,\nMorgan" }], "self");
   for (const sender of [part("Riley"), part("Riley", "profile"), part("Morgan Riley", "profile")]) {
