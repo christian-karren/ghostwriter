@@ -42,3 +42,13 @@ test("sent-mail cleanup retains an authored closing above an automated footer", 
   assert.doesNotMatch(content, /Title and phone/);
   assert.equal(inferEmailIdentity([{ kind: "sent", content }], "self").signature, "Best,\nRiley");
 });
+
+test("normalizes a standalone greeting after leading whitespace without removing opening prose", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nRiley" }], "self");
+  for (const opening of ["Hi team. I can take the early shift", "Hi team, I can take the early shift", "Hi team I can take the early shift"]) {
+    assert.equal(applyEmailIdentity("\n  " + opening + "\n\nLet me know.", identity),
+      opening + "\n\nLet me know.\n\nBest,\nRiley");
+  }
+  assert.equal(applyEmailIdentity("\n  Hi Jo,\n\nI can take the early shift.", identity, "Reply to Jo."),
+    "Hey Jo!\n\nI can take the early shift.\n\nBest,\nRiley");
+});
