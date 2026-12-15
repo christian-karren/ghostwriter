@@ -20,7 +20,8 @@ const GENERATION_FAILED: AppError =
 #[serde(rename_all = "camelCase")]
 pub struct GenerateInput {
     system_prompt: String,
-    user_prompt: String,
+    user_prompt: Option<String>,
+    messages: Option<Vec<ChatTurn>>,
     #[serde(default = "default_temperature")]
     temperature: f64,
     #[serde(default = "default_max_output_tokens")]
@@ -35,6 +36,28 @@ fn default_max_output_tokens() -> u64 {
     2048
 }
 
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ChatRole {
+    User,
+    Assistant,
+}
+
+impl ChatRole {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct ChatTurn {
+    role: ChatRole,
+    content: String,
+}
+
 #[derive(Serialize)]
 struct Message<'a> {
     role: &'static str,
@@ -44,15 +67,21 @@ struct Message<'a> {
 #[derive(Serialize)]
 struct CompletionRequest<'a> {
     model: &'static str,
-    messages: [Message<'a>; 2],
+    messages: Vec<Message<'a>>,
     temperature: f64,
     max_completion_tokens: u64,
 }
 
 impl GenerateInput {
     pub fn validate(&self) -> AppResult<()> {
+        let valid_input = match (&self.user_prompt, &self.messages) {
+            (Some(prompt), None) => !prompt.trim().is_empty(),
+            (None, Some(turns)) => matches!(turns.last().map(|turn| &turn.role), Some(ChatRole::User))
+                && turns.iter().all(|turn| !turn.content.trim().is_empty()),
+            _ => false,
+        };
         if self.system_prompt.trim().is_empty()
-            || self.user_prompt.trim().is_empty()
+            || !valid_input
             || !(0.0..=1.0).contains(&self.temperature)
             || !(1..=8192).contains(&self.max_output_tokens)
         {
@@ -65,18 +94,24 @@ impl GenerateInput {
     }
 
     fn request(&self) -> CompletionRequest<'_> {
+        let mut messages = vec![Message {
+            role: "system",
+            content: &self.system_prompt,
+        }];
+        if let Some(turns) = &self.messages {
+            messages.extend(turns.iter().map(|turn| Message {
+                role: turn.role.as_str(),
+                content: &turn.content,
+            }));
+        } else if let Some(prompt) = &self.user_prompt {
+            messages.push(Message {
+                role: "user",
+                content: prompt,
+            });
+        }
         CompletionRequest {
             model: MODEL,
-            messages: [
-                Message {
-                    role: "system",
-                    content: &self.system_prompt,
-                },
-                Message {
-                    role: "user",
-                    content: &self.user_prompt,
-                },
-            ],
+            messages,
             temperature: self.temperature,
             max_completion_tokens: self.max_output_tokens,
         }
@@ -84,7 +119,10 @@ impl GenerateInput {
 
     fn estimate(&self) -> Usage {
         Usage {
-            input: (self.system_prompt.len() + self.user_prompt.len() + 128) as u64,
+            input: (self.system_prompt.len() + 128 + self.messages.as_ref().map_or_else(
+                || self.user_prompt.as_ref().map_or(0, String::len),
+                |turns| turns.iter().map(|turn| turn.content.len() + 32).sum(),
+            )) as u64,
             output: self.max_output_tokens,
         }
     }
@@ -274,7 +312,7 @@ mod tests {
         input.max_output_tokens = 8193;
         assert!(input.validate().is_err());
         input.max_output_tokens = 8192;
-        input.user_prompt = "x".repeat(MAX_BODY_BYTES);
+        input.user_prompt = Some("x".repeat(MAX_BODY_BYTES));
         assert!(input.validate().is_err());
     }
 }

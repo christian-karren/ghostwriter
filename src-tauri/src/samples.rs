@@ -14,6 +14,10 @@ pub struct SampleMeta {
     pub short_id: String,
     pub name: String,
     pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
     pub raw_path: String,
     pub extracted_path: Option<String>,
     pub content_hash: String,
@@ -28,6 +32,8 @@ pub struct SampleMeta {
 pub struct AddSampleInput {
     pub name: String,
     pub kind: String,
+    pub voice_id: Option<String>,
+    pub format: Option<String>,
     pub bytes: Vec<u8>,
     pub mime_type: Option<String>,
     pub extracted_text: Option<String>,
@@ -191,6 +197,8 @@ pub async fn add(root: &DataRoot, input: AddSampleInput) -> AppResult<SampleMeta
         short_id: short.clone(),
         name: input.name,
         kind: input.kind,
+        voice_id: input.voice_id,
+        format: input.format,
         raw_path: raw_rel,
         extracted_path: extracted_rel,
         content_hash,

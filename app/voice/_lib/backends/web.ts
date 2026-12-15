@@ -177,6 +177,8 @@ export async function readSample(id: string): Promise<Sample> {
 export async function addSample(opts: {
   name: string;
   kind: SampleKind;
+  voiceId?: SampleMeta["voiceId"];
+  format?: SampleMeta["format"];
   bytes: Uint8Array;
   mimeType?: string | null;
   extractedText?: string | null;
@@ -199,6 +201,8 @@ export async function addSample(opts: {
     shortId: short,
     name: opts.name,
     kind: opts.kind,
+    voiceId: opts.voiceId,
+    format: opts.format,
     rawPath: `samples/raw/${slug}-${short}.${ext}`,
     extractedPath: opts.extractedText
       ? `samples/extracted/${slug}-${short}.txt`

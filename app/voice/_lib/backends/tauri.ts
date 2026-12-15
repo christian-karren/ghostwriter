@@ -37,6 +37,8 @@ export async function readSample(id: string): Promise<Sample> {
 export async function addSample(opts: {
   name: string;
   kind: SampleKind;
+  voiceId?: SampleMeta["voiceId"];
+  format?: SampleMeta["format"];
   bytes: Uint8Array;
   mimeType?: string | null;
   extractedText?: string | null;
@@ -45,6 +47,8 @@ export async function addSample(opts: {
     input: {
       name: opts.name,
       kind: opts.kind,
+      voiceId: opts.voiceId,
+      format: opts.format,
       bytes: Array.from(opts.bytes),
       mimeType: opts.mimeType ?? null,
       extractedText: opts.extractedText ?? null,

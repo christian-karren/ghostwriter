@@ -1,6 +1,7 @@
 "use client";
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { ChatTurn } from "./types";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
@@ -8,10 +9,9 @@ const DEVICE_KEY = "gw.device.v1";
 type GenerateOptions = {
   operation?: "draft" | "profile" | "rewrite";
   systemPrompt: string;
-  userPrompt: string;
   temperature?: number;
   maxOutputTokens?: number;
-};
+} & ({ userPrompt: string; messages?: never } | { messages: ChatTurn[]; userPrompt?: never });
 
 export type GenerateResult = {
   text: string;

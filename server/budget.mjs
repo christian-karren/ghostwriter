@@ -6,7 +6,9 @@ export function tokenCost(usage, rates) {
 
 export function estimateUsage(request) {
   return {
-    input: Buffer.byteLength(request.systemPrompt) + Buffer.byteLength(request.userPrompt) + 128,
+    input: Buffer.byteLength(request.systemPrompt) + 128 +
+      (request.messages?.reduce((total, { content }) => total + Buffer.byteLength(content) + 32, 0) ??
+        Buffer.byteLength(request.userPrompt)),
     output: request.maxOutputTokens,
   };
 }

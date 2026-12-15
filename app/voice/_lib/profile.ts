@@ -7,7 +7,7 @@ import { profileRequest } from "./voicePipeline.mjs";
 export async function extractVoiceProfile(opts: {
   samples: Sample[];
 }): Promise<VoiceProfile> {
-  const { samples } = opts;
+  const samples = opts.samples.filter((s) => (s.voiceId ?? "self") === "self");
 
   if (samples.length === 0) {
     throw new Error("No samples to analyze. Add at least one writing sample first.");
@@ -29,8 +29,8 @@ export async function extractVoiceProfile(opts: {
   };
 }
 
-export function isProfileStale(profile: VoiceProfile, samples: { id: string }[]): boolean {
-  const currentIds = new Set(samples.map((s) => s.id));
+export function isProfileStale(profile: VoiceProfile, samples: Pick<Sample, "id" | "voiceId">[]): boolean {
+  const currentIds = new Set(samples.filter((s) => (s.voiceId ?? "self") === "self").map((s) => s.id));
   const profileIds = new Set(profile.sampleIds);
   if (currentIds.size !== profileIds.size) return true;
   for (const id of currentIds) {

@@ -40,3 +40,19 @@ test("browser still posts to the configured HTTP proxy route", async (t) => {
   assert.equal(options.method, "POST");
   assert.deepEqual(JSON.parse(options.body), input);
 });
+
+test("multi-turn draft input is passed through desktop IPC unchanged", async (t) => {
+  const invoke = t.mock.fn(async () => result);
+  globalThis.isTauri = true;
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.isTauri;
+  });
+  const request = {
+    systemPrompt: "System",
+    messages: [{ role: "assistant", content: "Previous draft" }, { role: "user", content: "Revise this" }],
+  };
+  assert.deepEqual(await generateText(request), result);
+  assert.deepEqual(invoke.mock.calls[0].arguments, ["generate_text", { input: request }, undefined]);
+});

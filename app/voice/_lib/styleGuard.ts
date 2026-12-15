@@ -1,4 +1,4 @@
-import type { Violation } from "./types";
+import type { Violation, VoiceId, WritingFormat } from "./types";
 import { findSlop } from "./slop.mjs";
 import { countWords } from "./words";
 
@@ -70,7 +70,12 @@ const PRONOUN_OPENER = /^(it'?s?|its|they|their|them|these|this|that|those|he|sh
 
 export { flaggedPhrases } from "./slop.mjs";
 
-export function findViolations(text: string): Violation[] {
+export function scrubForFormat(text: string, format: WritingFormat): string {
+  return format === "blog" ? text : scrubMarkdown(text);
+}
+
+export function findViolations(text: string, scope?: { format?: WritingFormat; voiceId?: VoiceId }): Violation[] {
+  if (scope?.format || scope?.voiceId) return [];
   const violations: Violation[] = findSlop(text);
   for (const match of text.matchAll(/–/g)) {
     const start = match.index ?? 0;
