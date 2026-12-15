@@ -10,8 +10,10 @@ export function authorSlug(name) {
 /** @param {string} text */
 export function detectFormat(text) {
   const trimmed = text.trim();
-  if (/^#{1,6}\s|^\s*```/m.test(trimmed)) return "blog";
-  if (/^(?:From|To|Subject):\s|^(?:hi|hey|hello|dear)\b[^\n]*[,!:]\s*\n|^On [^\n]*(?:<[^<>\s]+@[^<>\s]+>|\b\d{1,2}[:/]\d{2}\b|\b\d{4}\b)[^\n]*\bwrote:[ \t]*$|^(?:Sent from my\b|Get Outlook for\b)/im.test(trimmed)) return "email";
+  if (/^#{1,6}\s/m.test(trimmed)) return "blog";
+  if (/^(?:hi|hey|hello|dear)\b[^\n]*[,!:][ \t]*\r?\n/i.test(trimmed) ||
+    /^(?:From|To|Subject):\s|^On [^\n]*(?:<[^<>\s]+@[^<>\s]+>|\b\d{1,2}[:/]\d{2}\b|\b\d{4}\b)[^\n]*\bwrote:[ \t]*$|^(?:Sent from my\b|Get Outlook for\b)/im.test(trimmed)) return "email";
+  if (/^\s*```/m.test(trimmed)) return "blog";
   if (!/\n\s*\n|^\s*>/m.test(trimmed) && Array.from(trimmed).length <= 280) return "tweet";
   return "blog";
 }

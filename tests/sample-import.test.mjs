@@ -35,3 +35,17 @@ test("Markdown quoting an author does not get treated as email", () => {
     assert.equal(sampleImportContent(article, detectFormat(article)), article);
   }
 });
+
+test("strong email cues beat fenced code while standalone fenced code remains blog", () => {
+  const code = "```js\nconst value = 42;\n```";
+  const samples = [
+    [`Hi Pat,\n\n${code}\n\n> Old email`, `Hi Pat,\n\n${code}`],
+    [`${code}\n\nOn Dec 1, 2026, Pat wrote:\n> Old email`, code],
+    [`${code}\n\nFrom: Pat\nSent: Friday\nTo: Me\nSubject: Code\n\nOld email`, code],
+  ];
+  for (const [email, body] of samples) {
+    assert.equal(detectFormat(email), "email");
+    assert.equal(sampleImportContent(email, detectFormat(email)), body);
+  }
+  assert.equal(detectFormat(code), "blog");
+});
