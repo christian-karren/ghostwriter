@@ -27,6 +27,6 @@ pub async fn export_draft(app: AppHandle, text: String, filename: String) -> App
     .map_err(|_| AppError::Invalid("Could not open the save dialog".into()))?;
     let Some(picked) = picked else { return Ok(false) };
     let path = picked.into_path().map_err(|_| AppError::Invalid("Choose a file on this Mac".into()))?;
-    tokio::fs::write(path, text.as_bytes()).await?;
+    crate::atomic::write_atomic_string(&path, &text).await?;
     Ok(true)
 }
