@@ -38,7 +38,7 @@ export function profileRequest(samples) {
 }
 
 /**
- * @param {{content: string; kind?: string}[]} samples
+ * @param {{content: string; kind?: string; voiceId?: string}[]} samples
  * @param {string} [profile]
  * @param {string} [corrections]
  */
@@ -47,7 +47,7 @@ export function replySystemPrompt(samples, profile, corrections) {
 
 Voice profile: ${profile || "No profile yet."}
 Revision guidance: ${corrections || "None."}
-Voice examples (style only; do not reuse their facts): ${JSON.stringify(voiceExamples(samples, 6, 1400))}`;
+Voice examples (style only; do not reuse their facts): ${JSON.stringify(voiceExamples(samples.filter((sample) => (sample.voiceId ?? "self") === "self"), 6, 1400))}`;
 }
 
 /**

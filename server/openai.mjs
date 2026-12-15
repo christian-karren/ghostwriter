@@ -9,7 +9,7 @@ export class OpenAIHttpError extends Error {
 }
 
 export function createOpenAI({ key, model = DEFAULT_MODEL, fetchImpl = fetch }) {
-  return async function generate({ systemPrompt, userPrompt, temperature, maxOutputTokens }) {
+  return async function generate({ systemPrompt, userPrompt, messages, temperature, maxOutputTokens }) {
     const response = await fetchImpl("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -17,7 +17,7 @@ export function createOpenAI({ key, model = DEFAULT_MODEL, fetchImpl = fetch }) 
         model,
         messages: [
           { role: "system", content: systemPrompt },
-          { role: "user", content: userPrompt },
+          ...(messages ?? [{ role: "user", content: userPrompt }]),
         ],
         temperature,
         max_completion_tokens: maxOutputTokens,

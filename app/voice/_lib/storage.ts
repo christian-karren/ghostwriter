@@ -2,7 +2,7 @@
 
 import * as tauriBackend from "./backends/tauri";
 import * as webBackend from "./backends/web";
-import type { Sample, SampleMeta } from "./types";
+import type { Sample, SampleMeta, VoiceId, WritingFormat } from "./types";
 
 export function isTauriEnv(): boolean {
   return (
@@ -30,6 +30,22 @@ export async function hydrateSamples(metas: SampleMeta[]): Promise<Sample[]> {
 export const addSample = backend.addSample;
 export const updateSample = backend.updateSample;
 export const deleteSample = backend.deleteSample;
+
+export async function listVoices(): Promise<{ id: VoiceId; name: string; formats: WritingFormat[] }[]> {
+  const voices = new Map<VoiceId, Set<WritingFormat>>([["self", new Set()]]);
+  for (const sample of await loadSamples()) {
+    const id = sample.voiceId ?? "self";
+    const formats = voices.get(id) ?? new Set<WritingFormat>();
+    const format = sample.format ?? (sample.kind === "sent" ? "email" : undefined);
+    if (format) formats.add(format);
+    voices.set(id, formats);
+  }
+  return [...voices].map(([id, formats]) => ({
+    id,
+    name: id === "self" ? "My voice" : id.replace(/^author:/, "").replace(/-/g, " ").replace(/\b\w/g, (c) => c.toUpperCase()),
+    formats: [...formats],
+  }));
+}
 
 /* settings */
 

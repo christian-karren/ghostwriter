@@ -1,17 +1,20 @@
 "use client";
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { ChatTurn } from "./types";
+import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
 
-type GenerateOptions = {
+type TransportOptions = {
   operation?: "draft" | "profile" | "rewrite";
   systemPrompt: string;
-  userPrompt: string;
   temperature?: number;
   maxOutputTokens?: number;
-};
+} & ({ userPrompt: string; messages?: never } | { messages: ChatTurn[]; userPrompt?: never });
+
+type GenerateOptions = TransportOptions & { styleRates?: ReturnType<typeof voicePatternRates> };
 
 export type GenerateResult = {
   text: string;
@@ -31,7 +34,14 @@ function deviceId() {
   }
 }
 
-export async function generateText({ operation = "draft", ...request }: GenerateOptions): Promise<GenerateResult> {
+export async function generateText({ styleRates, ...request }: GenerateOptions): Promise<GenerateResult> {
+  if (styleRates && request.messages) {
+    return generateWithVoiceRetry({ ...request, messages: request.messages }, sendOnce, styleRates);
+  }
+  return sendOnce(request);
+}
+
+async function sendOnce({ operation = "draft", ...request }: TransportOptions): Promise<GenerateResult> {
   if (isTauri()) {
     try {
       return await invoke<GenerateResult>("generate_text", { input: request });

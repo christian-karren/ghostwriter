@@ -1,6 +1,7 @@
 "use client";
 
 import { invoke } from "@tauri-apps/api/core";
+import { resolveCorrectionsDigest } from "../correctionMemory.mjs";
 
 import type {
   ArchiveGenerationInput,
@@ -37,6 +38,9 @@ export async function readSample(id: string): Promise<Sample> {
 export async function addSample(opts: {
   name: string;
   kind: SampleKind;
+  voiceId?: SampleMeta["voiceId"];
+  format?: SampleMeta["format"];
+  sourceDate?: number;
   bytes: Uint8Array;
   mimeType?: string | null;
   extractedText?: string | null;
@@ -45,6 +49,9 @@ export async function addSample(opts: {
     input: {
       name: opts.name,
       kind: opts.kind,
+      voiceId: opts.voiceId,
+      format: opts.format,
+      sourceDate: opts.sourceDate,
       bytes: Array.from(opts.bytes),
       mimeType: opts.mimeType ?? null,
       extractedText: opts.extractedText ?? null,
@@ -54,13 +61,14 @@ export async function addSample(opts: {
 
 export async function updateSample(
   id: string,
-  patch: { name?: string; text?: string },
+  patch: { name?: string; text?: string; format?: SampleMeta["format"] },
 ): Promise<SampleMeta> {
   return invoke<SampleMeta>("update_sample", {
     id,
     input: {
       name: patch.name ?? null,
       text: patch.text ?? null,
+      format: patch.format,
     },
   });
 }
@@ -98,6 +106,7 @@ type ProfileMetaRaw = {
   model: string | null;
   generatedAt: number | null;
   sourceSampleIds: string[];
+  sourceSampleFingerprint?: string | null;
   lastMachineHash: string | null;
 };
 
@@ -114,6 +123,7 @@ export async function loadProfile(): Promise<VoiceProfile | null> {
   return {
     profile: res.markdown,
     sampleIds: res.meta.sourceSampleIds ?? [],
+    sampleFingerprint: res.meta.sourceSampleFingerprint ?? undefined,
     generatedAt: res.meta.generatedAt ?? 0,
     model: res.meta.model ?? "",
     userEdited: res.userEdited,
@@ -131,6 +141,7 @@ export async function saveProfile(
         model: p.model || null,
         generatedAt: p.generatedAt || null,
         sourceSampleIds: p.sampleIds,
+        sourceSampleFingerprint: p.sampleFingerprint,
       },
       force,
     },
@@ -161,7 +172,11 @@ export async function loadCorrections(): Promise<CorrectionsLog> {
   ]);
   return {
     corrections: list,
-    digest: digest.exists ? digest.markdown : "",
+    digest: digest.exists ? resolveCorrectionsDigest(list, {
+      markdown: digest.markdown,
+      sourceCorrectionIds: digest.meta.sourceCorrectionIds,
+      userEdited: digest.userEdited,
+    }) : "",
     digestUpdatedAt: digest.meta.generatedAt ?? 0,
     digestUserEdited: digest.userEdited,
   };
@@ -179,12 +194,14 @@ export async function saveCorrectionsDigest(opts: {
   markdown: string;
   sourceCorrectionIds: string[];
   force?: boolean;
+  machine?: boolean;
 }): Promise<void> {
   await invoke("write_corrections_digest", {
     input: {
       markdown: opts.markdown,
       meta: { sourceCorrectionIds: opts.sourceCorrectionIds },
       force: opts.force ?? false,
+      userEdited: !!opts.force && !opts.machine,
     },
   });
 }
@@ -196,6 +213,7 @@ export async function clearCorrections(): Promise<void> {
     markdown: "",
     sourceCorrectionIds: [],
     force: true,
+    machine: true,
   });
 }
 

@@ -1,12 +1,13 @@
 "use client";
 
 import { generateText } from "./openai";
+import { createCorrectionQueue } from "./correctionQueue.mjs";
 import {
   appendCorrection,
   loadCorrections,
   saveCorrectionsDigest,
 } from "./storage";
-import type { Correction } from "./types";
+import type { Correction, VoiceId, WritingFormat } from "./types";
 
 const EXTRACT_SYSTEM = `You are analyzing a writer's correction to an AI draft. Your job is to extract concrete, actionable style lessons that a future model can apply when writing for this user.
 
@@ -82,6 +83,7 @@ export async function consolidateDigest(opts: {
   if (corrections.length === 0) return "";
 
   const allLessons = corrections
+    .filter((c) => !c.format && (c.voiceId ?? "self") === "self")
     .slice(-25)
     .flatMap((c) => c.lessons)
     .filter((l) => l.trim().length > 0);
@@ -103,46 +105,67 @@ export async function consolidateDigest(opts: {
   return result.text.trim();
 }
 
-export async function recordCorrection(opts: {
+type RecordCorrectionOptions = {
+  id?: string;
   request: string;
   draft: string;
   rewrite: string;
   note?: string;
+  voiceId?: VoiceId;
+  format?: WritingFormat;
   forceDigestOverwrite?: boolean;
-}): Promise<{ correction: Correction }> {
-  const { request, draft, rewrite, note, forceDigestOverwrite } = opts;
+};
 
-  const lessons = await extractLessons({
-    request,
-    draft,
-    rewrite,
-    note,
-  });
+export const recordCorrection: (opts: RecordCorrectionOptions) =>
+  Promise<{ correction: Correction; digestError?: string }> = createCorrectionQueue({
+  read: loadCorrections,
+  append: appendCorrection,
+  async create(id, { request, draft, rewrite, note, voiceId, format }: RecordCorrectionOptions) {
+    const lessons = await extractLessons({ request, draft, rewrite, note });
+    return {
+      id,
+      createdAt: Date.now(),
+      request: request.trim(),
+      draft: draft.trim(),
+      rewrite: rewrite.trim(),
+      note: note?.trim() ?? "",
+      lessons,
+      voiceId,
+      format,
+    };
+  },
+  async updateDigest({ voiceId, format }, { forceDigestOverwrite }) {
+    if (format || (voiceId && voiceId !== "self")) return;
+    const log = await loadCorrections();
+    if (log.digestUserEdited && !forceDigestOverwrite) return;
+    const unscoped = log.corrections.filter((c) => !c.format && (c.voiceId ?? "self") === "self");
+    const digest = await consolidateDigest({ corrections: unscoped });
+    await saveCorrectionsDigest({
+      markdown: digest,
+      sourceCorrectionIds: unscoped.map((c) => c.id),
+      force: forceDigestOverwrite,
+      machine: true,
+    });
+  },
+});
 
-  const correction: Correction = {
-    id: crypto.randomUUID(),
-    createdAt: Date.now(),
-    request: request.trim(),
-    draft: draft.trim(),
-    rewrite: rewrite.trim(),
-    note: note?.trim() ?? "",
-    lessons,
-  };
+export function shouldLearnFromEdit(draft: string, final: string): boolean {
+  const words = (text: string) => text.trim().split(/\s+/).filter(Boolean);
+  const before = words(draft);
+  const after = words(final);
+  if (!before.length || !after.length) return false;
 
-  await appendCorrection(correction);
-
-  const log = await loadCorrections();
-  const digest = await consolidateDigest({
-    corrections: log.corrections,
-  });
-
-  await saveCorrectionsDigest({
-    markdown: digest,
-    sourceCorrectionIds: log.corrections.map((c) => c.id),
-    force: forceDigestOverwrite || log.digestUserEdited === true,
-  });
-
-  return { correction };
+  const frequencies = new Map<string, number>();
+  for (const word of before) frequencies.set(word, (frequencies.get(word) ?? 0) + 1);
+  let shared = 0;
+  for (const word of after) {
+    const count = frequencies.get(word) ?? 0;
+    if (!count) continue;
+    shared++;
+    frequencies.set(word, count - 1);
+  }
+  const total = Math.max(before.length, after.length);
+  return (total - shared) / total > 0.1;
 }
 
 function parseLessons(raw: string): string[] {

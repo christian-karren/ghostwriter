@@ -45,3 +45,4 @@ next-env.d.ts
 
 # Local OpenAI usage ledger
 /.ghostwriter-usage.json*
+/eval/corpora/

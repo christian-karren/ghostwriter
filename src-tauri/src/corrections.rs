@@ -16,6 +16,10 @@ pub struct Correction {
     #[serde(default)]
     pub note: String,
     pub lessons: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
 
 fn filename_for(c: &Correction) -> String {

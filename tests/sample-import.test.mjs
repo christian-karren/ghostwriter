@@ -1,0 +1,87 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { authorSlug, detectFormat, existingEmailBodies, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
+import { parseSentMail, senderAddresses } from "../app/voice/_lib/sentMail.mjs";
+
+test("author voice slugs preserve non-Latin names and existing Latin normalization", () => {
+  assert.equal(authorSlug("  宮崎 駿  "), "宮崎-駿");
+  assert.equal(authorSlug("नंदिनी"), "नंदिनी");
+  assert.equal(authorSlug("Élodie Durand"), "elodie-durand");
+  assert.equal(authorSlug("???"), "");
+});
+
+test("inferred and manually selected email imports keep only authored text", () => {
+  const paste = "Friday works.\n\nOn Dec 1, Pat <pat@example.test> wrote:\n> Does Friday work?\n\n-- \nSignature";
+  assert.equal(detectFormat(paste), "email");
+  assert.equal(sampleImportContent(paste, detectFormat(paste)), "Friday works.");
+  const ambiguous = "Friday works.\n\n> Does Friday work?\n\n-- \nSignature";
+  assert.equal(detectFormat(ambiguous), "blog");
+  assert.equal(sampleImportContent(ambiguous, "email"), "Friday works.");
+  assert.equal(sampleImportContent(ambiguous, "blog"), ambiguous);
+});
+
+test("Outlook exports keep the body after leading headers but not the quoted thread", async () => {
+  const text = "From: Me <me@example.test>\r\nSent: Friday\r\nTo: Pat\r\nSubject: Meeting\r\n\r\nFriday works.\r\n\r\nFrom: Pat\r\nSent: Thursday\r\nTo: Me\r\nSubject: Meeting\r\n\r\nDoes Friday work?";
+  assert.equal(detectFormat(text), "email");
+  assert.equal(sampleImportContent(text, "email"), "Friday works.");
+  const [pasted] = await parseSentMail(text, senderAddresses("me@example.test"));
+  assert.equal(pasted.content, "Friday works.");
+});
+
+test("Markdown quoting an author does not get treated as email", () => {
+  const text = "# Article\n\nOn her blog, Dana wrote:\n\n> A quote worth retaining.";
+  for (const article of [text, text.replace("# Article\n\n", "")]) {
+    assert.equal(detectFormat(article), "blog");
+    assert.equal(sampleImportContent(article, detectFormat(article)), article);
+  }
+});
+
+test("strong email cues beat fenced code while standalone fenced code remains blog", () => {
+  const code = "```js\nconst value = 42;\n```";
+  const samples = [
+    [`Hi Pat,\n\n${code}\n\n> Old email`, `Hi Pat,\n\n${code}`],
+    [`${code}\n\nOn Dec 1, 2026, Pat wrote:\n> Old email`, code],
+    [`${code}\n\nFrom: Pat\nSent: Friday\nTo: Me\nSubject: Code\n\nOld email`, code],
+  ];
+  for (const [email, body] of samples) {
+    assert.equal(detectFormat(email), "email");
+    assert.equal(sampleImportContent(email, detectFormat(email)), body);
+  }
+  assert.equal(detectFormat(code), "blog");
+});
+
+test("recognizes dated reply attributions without a year", () => {
+  for (const attribution of ["On Dec 1, Pat wrote:", "On Dec. 1, Pat wrote:", "On Monday at 8:30, Pat wrote:"]) {
+    const text = `Friday works.\n\n${attribution}\n> Old email`;
+    assert.equal(detectFormat(text), "email");
+    assert.equal(sampleImportContent(text, detectFormat(text)), "Friday works.");
+  }
+});
+
+test("mail headers inside fenced Markdown examples do not make the article an email", () => {
+  for (const fence of ["```", "~~~~"]) {
+    const article = `Here is an example:\n\n${fence}text\nFrom: Pat\nSent: Thursday\nTo: Me\nSubject: Code\n${fence}\n\nEnd of article.`;
+    assert.equal(detectFormat(article), "blog");
+    assert.equal(sampleImportContent(article, detectFormat(article)), article);
+    assert.equal(detectFormat(`Hi Pat,\n\n${article}`), "email");
+    assert.equal(detectFormat(`${article}\n\nOn Dec 1, Pat wrote:\n> Old email`), "email");
+  }
+});
+
+test("a leading reply or forward subject can precede the greeting", () => {
+  for (const subject of ["Re: Meeting", "Fwd: Meeting"]) {
+    const body = `${subject}\n\nHi Pat,\n\nFriday works.`;
+    const paste = `${body}\n\n> Old email`;
+    assert.equal(detectFormat(paste), "email");
+    assert.equal(sampleImportContent(paste, detectFormat(paste)), body);
+  }
+});
+
+test("reimport compares cleaned email bodies against old samples with quotes and signatures", () => {
+  const content = "Friday works.\n\n> Is Friday okay?\n\n-- \nPat";
+  const incoming = sampleImportContent(content, "email");
+  assert.equal(incoming, "Friday works.");
+  assert.ok(existingEmailBodies([{ content, format: "email" }]).has(incoming));
+  assert.ok(existingEmailBodies([{ content, kind: "sent" }]).has(incoming));
+  assert.ok(!existingEmailBodies([{ content, format: "blog" }]).has(incoming));
+});

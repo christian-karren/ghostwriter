@@ -1,6 +1,12 @@
-import type { Sample, Violation } from "./types";
-import { MAX_SENTENCE_WORDS, type LengthFeedback } from "./styleGuard";
+import type { CanvasSelection, ChatTurn, Sample, Violation, VoiceId, WritingFormat } from "./types";
+import { hydrateSamples, loadCorrections, loadProfile, loadSamples, loadSettings } from "./storage";
+import { readScopedProfile } from "./profile";
+import { draftingGuidance } from "./correctionMemory.mjs";
+import { boundedDraftHistory, draftExamples } from "./draftContext.mjs";
+import { MAX_SENTENCE_WORDS, setStyleEvidence, type LengthFeedback } from "./styleGuard";
+import { voicePatternRates } from "./voiceRetry.mjs";
 import { voiceExamples } from "./voicePipeline.mjs";
+import { scopedSystemPrompt } from "./scopedVoice.mjs";
 
 const VOICE_INSTRUCTION = `You are writing as the author whose voice is described and shown below. Your primary objective is voice match. A careful reader of the samples should be able to attribute your output to the same author.
 
@@ -55,10 +61,11 @@ export function buildSystemPrompt(
   profile?: string | null,
   correctionsDigest?: string | null,
 ): string {
+  const ownSamples = samples.filter((s) => (s.voiceId ?? "self") === "self");
   const sampleSection =
-    samples.length === 0
+    ownSamples.length === 0
       ? NO_SAMPLES_FALLBACK
-      : voiceExamples(samples, 8, 2000)
+      : voiceExamples(ownSamples, 8, 2000)
           .map(
             (text, i) => `## Sample ${i + 1}\n\n${text}`,
           )
@@ -114,6 +121,71 @@ ${sourceMaterial.trim()}`,
     );
   }
   return parts.join("\n\n");
+}
+
+type ScopedDraftRequest = {
+  systemPrompt: string;
+  messages: ChatTurn[];
+  temperature: number;
+  maxOutputTokens: number;
+  styleRates: ReturnType<typeof voicePatternRates>;
+};
+
+export async function buildDraftRequest(opts: {
+  voiceId: VoiceId;
+  format: WritingFormat;
+  request: string;
+  context?: string;
+  history?: ChatTurn[];
+  canvas?: string;
+  selection?: CanvasSelection;
+}): Promise<ScopedDraftRequest> {
+  return prepareDraftRequest(opts);
+}
+
+export async function prepareDraftRequest(opts: {
+  voiceId: VoiceId; format: WritingFormat; request: string; context?: string;
+  history?: ChatTurn[]; canvas?: string; selection?: CanvasSelection; heldOut?: string;
+}): Promise<ScopedDraftRequest> {
+  const { voiceId, format, request, context, history = [], canvas = "", selection } = opts;
+  if (selection && (!Number.isInteger(selection.start) || !Number.isInteger(selection.end) ||
+    selection.start < 0 || selection.end > canvas.length || selection.start >= selection.end)) {
+    throw new Error("The selection is outside the current draft.");
+  }
+  const [metas, profile, corrections, settings] = await Promise.all([
+    loadSamples(), voiceId === "self" ? loadProfile() : null, loadCorrections(), loadSettings(),
+  ]);
+  const samples = await hydrateSamples(metas.filter((s) => (s.voiceId ?? "self") === voiceId));
+  const normalize = (text: string) => text.trim().replace(/\s+/g, " ").toLowerCase();
+  const heldOut = normalize(opts.heldOut ?? "");
+  const overlaps = (text: string) => !!heldOut && normalize(text).includes(heldOut);
+  const overlapsTraining = samples.some((s) => overlaps(s.content));
+  const scoped = overlapsTraining ? undefined : readScopedProfile(voiceId, samples);
+  const examples = draftExamples(samples.filter((s) => !overlaps(s.content)), format);
+  const evidence = [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))];
+  if (!heldOut) setStyleEvidence(voiceId, format, evidence);
+  const styleRates = voicePatternRates(evidence);
+  const { guidance, lessons } = draftingGuidance(corrections, { voiceId, format, heldOut });
+  const systemPrompt = scopedSystemPrompt({
+    format, query: [request, selection?.instruction, context?.slice(0, 2000)].join(" "),
+    samples: examples,
+    core: overlapsTraining || (profile?.profile && overlaps(profile.profile)) ? undefined :
+      profile?.userEdited ? profile.profile : scoped?.core ?? profile?.profile,
+    formatProfile: scoped?.formats[format]?.text,
+    lessons, generalGuidance: guidance, selection: Boolean(selection),
+  });
+  const userPrompt = [
+    buildUserPrompt(request, context ?? ""),
+    canvas ? `# Current canvas\n\n${canvas}` : "",
+    selection ? `# Selected text\n\n${JSON.stringify(canvas.slice(selection.start, selection.end))}\n\n# Edit instruction\n\n${selection.instruction}` : "",
+  ].filter(Boolean).join("\n\n");
+  return {
+    systemPrompt,
+    styleRates,
+    messages: [...boundedDraftHistory(history), { role: "user", content: userPrompt }],
+    temperature: settings.temperature,
+    maxOutputTokens: selection ? 2048 : format === "blog" ? 8192 : 2048,
+  };
 }
 
 export function buildRetryPrompt(

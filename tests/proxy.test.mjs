@@ -85,3 +85,36 @@ test("an explicit upstream rejection releases spend and token reservations", asy
   assert.equal((await send()).status, 200);
   assert.equal(calls, 2);
 });
+
+test("proxy validates and preserves multi-turn drafting input", async (t) => {
+  const reservations = [];
+  const budget = {
+    reserve(_ids, usage) {
+      reservations.push(usage);
+      return { settle: () => ({ cost: 0, total: 0 }) };
+    },
+  };
+  const upstream = [];
+  const generate = createOpenAI({
+    key: "stub-key",
+    fetchImpl: async (_url, { body }) => {
+      upstream.push(JSON.parse(body));
+      return Response.json({ choices: [{ message: { content: "Reply" } }], usage: { prompt_tokens: 12, completion_tokens: 2 } });
+    },
+  });
+  const proxy = createProxy({ budget, generate, log: () => {} });
+  proxy.listen(0, "127.0.0.1");
+  t.after(() => proxy.close());
+  await once(proxy, "listening");
+  const messages = [{ role: "user", content: "First" }, { role: "assistant", content: "Draft" }, { role: "user", content: "Révise" }];
+  const send = (input) => fetch(`http://127.0.0.1:${proxy.address().port}/draft`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ systemPrompt: "Style", maxOutputTokens: 50, ...input }),
+  });
+  assert.equal((await send({ messages })).status, 200);
+  assert.equal((await send({ messages, userPrompt: "Conflicting" })).status, 400);
+  assert.equal((await send({ messages: [{ role: "system", content: "Invalid" }, ...messages] })).status, 400);
+  assert.deepEqual(upstream.map((request) => request.messages), [[{ role: "system", content: "Style" }, ...messages]]);
+  assert.deepEqual(reservations, [{ input: 246, output: 50 }]);
+});
