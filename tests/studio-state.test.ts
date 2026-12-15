@@ -1,6 +1,30 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptSuggestion, emptyStudio, exportName, finishDraft, parseStudio, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+import { acceptSuggestion, emptyStudio, exportName, finishDraft, newDraft, parseStudio, removeDraft, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+
+test("deleting a draft frees its stored text and jobs without losing another draft", () => {
+  let state = emptyStudio();
+  const old = state.drafts[0];
+  old.baseline = "Generated text";
+  old.canvas = "My final edited writing";
+  state = finishDraft(state, old.id, () => true);
+  const keep = { ...newDraft(), canvas: "The unsaved text I need to keep" };
+  state.drafts.push(keep);
+  const after = removeDraft(state, old.id);
+  assert.equal(after.activeId, keep.id);
+  assert.deepEqual(after.drafts, [keep]);
+  assert.deepEqual(after.jobs, []);
+  assert.deepEqual(parseStudio(JSON.stringify(after)), after);
+});
+
+test("deleting the last draft leaves a valid empty studio", () => {
+  const state = emptyStudio();
+  const after = removeDraft(state, state.activeId);
+  assert.equal(after.drafts.length, 1);
+  assert.notEqual(after.activeId, state.activeId);
+  assert.equal(after.drafts[0].canvas, "");
+  assert.deepEqual(parseStudio(JSON.stringify(after)), after);
+});
 
 test("starters keep typed context and select matching voice evidence format", () => {
   const draft = emptyStudio().drafts[0];

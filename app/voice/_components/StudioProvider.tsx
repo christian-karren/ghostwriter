@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { recordCorrection, shouldLearnFromEdit } from "../_lib/corrections";
 import { useData } from "../_lib/DataProvider";
-import { finishDraft, newDraft, parseStudio, STUDIO_KEY, type StudioDraft, type StudioState } from "../_lib/studioState";
+import { finishDraft, newDraft, parseStudio, removeDraft, STUDIO_KEY, type StudioDraft, type StudioState } from "../_lib/studioState";
 
 type StudioContext = {
   state: StudioState | null;
@@ -17,6 +17,7 @@ type StudioContext = {
   change: (fn: (state: StudioState) => StudioState) => void;
   edit: (id: string, fn: (draft: StudioDraft) => StudioDraft) => void;
   create: () => void;
+  remove: (id: string) => void;
   select: (id: string) => void;
   finish: (id: string, done?: boolean) => void;
   retrySave: () => void;
@@ -36,7 +37,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   const persist = useCallback((next: StudioState) => {
     try { localStorage.setItem(STUDIO_KEY, JSON.stringify(next)); setSaveError(""); return true; }
-    catch { setSaveError("Changes are only in this window. Device storage is full or unavailable; copy or export your draft before closing."); return false; }
+    catch { setSaveError("Changes are only in this window. Device storage is full or unavailable; copy or export your draft before closing. Delete unneeded drafts from the library to free space."); return false; }
   }, []);
 
   const change = useCallback((fn: (state: StudioState) => StudioState) => {
@@ -111,6 +112,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
 
   return <Context.Provider value={{ state, active: state?.drafts.find((d) => d.id === state.activeId) ?? null,
     saveError, loadError, learningId, notice, memoryOpen, setMemoryOpen, change, edit, create,
+    remove: (id) => { change((s) => removeDraft(s, id)); setNotice("Draft deleted. Learned voice guidance is unchanged."); },
     select: (id) => change((s) => ({ ...s, activeId: id })),
     finish: (id, done = false) => change((s) => finishDraft(s, id, shouldLearnFromEdit, done)),
     retrySave: () => { if (stateRef.current) { persist(stateRef.current); setState({ ...stateRef.current }); } },

@@ -49,11 +49,13 @@ export function StudioSidebar() {
       <div className="studio-sidebar-list">
         <p className="studio-overline">Your writing</p>
         {studio.state?.drafts.filter((d) => d.title.toLowerCase().includes(search.toLowerCase())).map((d) =>
-          <button key={d.id} onClick={() => openDraft(d.id)} aria-current={writing && d.id === studio.active?.id ? "page" : undefined}
+          <div key={d.id} className="studio-draft-row"><button onClick={() => openDraft(d.id)} aria-current={writing && d.id === studio.active?.id ? "page" : undefined}
             className={`studio-draft-link ${writing && d.id === studio.active?.id ? "is-active" : ""}`}>
             <span className="studio-draft-title">{d.title}</span>
             <span className="studio-draft-meta">{d.format === "tweet" ? "Post / thread" : d.format === "blog" ? "Blog post" : "Email"}{d.done ? " · Done" : " · Draft"}</span>
-          </button>)}
+          </button><button className="studio-draft-delete" aria-label={`Delete ${d.title}`} title="Delete draft" onClick={() => {
+            if (window.confirm(`Delete “${d.title}” from this device? Copy or export anything you want to keep first. Learned voice guidance stays in memory.`)) studio.remove(d.id);
+          }}>×</button></div>)}
         {generations.length > 0 && <details className="studio-archive"><summary>Earlier drafts <span>{generations.length}</span></summary>
           {generations.filter((g) => g.request.toLowerCase().includes(search.toLowerCase())).map((g) =>
             <button key={g.id} className="studio-draft-link" onClick={() => void restore(g.id)}>{g.request.slice(0, 65)}</button>)}

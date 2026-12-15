@@ -59,6 +59,15 @@ export function withStarter(draft: StudioDraft, format: WritingFormat, instructi
   return { ...draft, format, composer: draft.composer.trim() ? draft.composer : `${instruction}:\n\n`, updatedAt: Date.now() };
 }
 
+/** Explicit deletion also frees the duplicate text held by that draft's jobs. */
+export function removeDraft(state: StudioState, id: string): StudioState {
+  if (!state.drafts.some((draft) => draft.id === id)) return state;
+  const drafts = state.drafts.filter((draft) => draft.id !== id);
+  if (!drafts.length) drafts.push(newDraft());
+  return { ...state, drafts, activeId: state.activeId === id ? drafts[0].id : state.activeId,
+    jobs: state.jobs.filter((job) => job.draftId !== id) };
+}
+
 function isPair(value: unknown): value is EditPair {
   return !!value && typeof value === "object" &&
     typeof (value as EditPair).draft === "string" && typeof (value as EditPair).rewrite === "string";
