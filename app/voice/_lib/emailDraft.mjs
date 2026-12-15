@@ -6,6 +6,9 @@ const PARTS = ["salutation", "recipient", "closing", "sender"];
 const PUNCTUATION = ["", ",", "!", ":", ".", "—", "–", "-"];
 const canonical = (/** @type {string} */ text) => text.normalize("NFC").replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
 const value = (/** @type {string} */ text) => canonical(text).replace(/[,!.:]+$/u, "").toLowerCase();
+// Connector punctuation delimits prose; other continuations (e.g. Catalan ·) do not.
+const startsProseWord = (/** @type {string} */ text) => /^(?=\P{Pc})\p{ID_Continue}/u.test(text);
+const endsProseWord = (/** @type {string} */ text) => /(?=\P{Pc})\p{ID_Continue}$/u.test(text);
 
 export const STRUCTURED_EMAIL_INSTRUCTION = `Return the email as the supplied JSON schema, not a prose envelope or Markdown fence.
 body is only the authored email body: no greeting, sign-off or sender line. salutation, recipient, closing and sender are separate parts.
@@ -32,14 +35,13 @@ function containsQuote(/** @type {string} */ request, /** @type {string} */ quot
   while (index !== -1) {
     const before = text.slice(0, index);
     const after = text.slice(index + literal.length);
-    const possessive = /^'s(?=$|\p{Pc}|[^\p{ID_Continue}])/iu.test(after);
-    const insideCompound = /\p{ID_Continue}['\u2010\u2011-]$/u.test(before) ||
-      (!possessive && /^['\u2010\u2011-]\p{ID_Continue}/u.test(after));
+    const possessive = /^'s/iu.test(after) && !startsProseWord(after.slice(2));
+    const insideCompound = (/['\u2010\u2011-]$/u.test(before) && endsProseWord(before.slice(0, -1))) ||
+      (!possessive && /^['\u2010\u2011-]/u.test(after) && startsProseWord(after.slice(1)));
     // ICU can keep punctuation labels (To:Anne) in one segment; explicit
-    // delimiters remain valid, not word continuations like Catalan ·.
-    // Connector punctuation (Markdown underscores) delimits prose, not names.
-    const startsWord = boundaries.has(index) || !/(?=\P{Pc})\p{ID_Continue}$/u.test(before);
-    const endsWord = boundaries.has(index + literal.length) || !/^(?=\P{Pc})\p{ID_Continue}/u.test(after) || possessive;
+    // delimiters remain valid; compound guards must use the same prose edges.
+    const startsWord = boundaries.has(index) || !endsProseWord(before);
+    const endsWord = boundaries.has(index + literal.length) || !startsProseWord(after) || possessive;
     if (!insideCompound && startsWord && endsWord) return true;
     index = text.indexOf(literal, index + 1);
   }
