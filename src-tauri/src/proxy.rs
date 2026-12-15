@@ -27,7 +27,11 @@ pub fn configured_base_url() -> &'static str {
     option_env!("NEXT_PUBLIC_GHOSTWRITER_PROXY_URL")
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or(if cfg!(debug_assertions) { DEFAULT_PROXY_URL } else { "" })
+        .unwrap_or(if cfg!(debug_assertions) {
+            DEFAULT_PROXY_URL
+        } else {
+            ""
+        })
 }
 
 pub fn validate_operation(operation: Option<&str>) -> AppResult<&'static str> {
@@ -43,7 +47,9 @@ pub fn build_endpoint_url(base_url: &str, operation: Option<&str>) -> AppResult<
     let op = validate_operation(operation)?;
     let trimmed = base_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
-        return Err(AppError::Proxy("Drafting service is not configured in this build.".into()));
+        return Err(AppError::Proxy(
+            "Drafting service is not configured in this build.".into(),
+        ));
     }
     let mut url = Url::parse(trimmed)
         .map_err(|_| AppError::Proxy("Invalid Ghostwriter proxy URL.".into()))?;
@@ -106,11 +112,9 @@ async fn read_bounded_body(mut response: reqwest::Response) -> AppResult<Vec<u8>
         ));
     }
     let mut bytes = Vec::new();
-    while let Some(chunk) = response
-        .chunk()
-        .await
-        .map_err(|_| AppError::Proxy("Could not read response from the Ghostwriter proxy.".into()))?
-    {
+    while let Some(chunk) = response.chunk().await.map_err(|_| {
+        AppError::Proxy("Could not read response from the Ghostwriter proxy.".into())
+    })? {
         if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
             return Err(AppError::Proxy(
                 "Ghostwriter proxy response was too large.".into(),
@@ -139,9 +143,7 @@ pub async fn generate(
     }
 
     let response = request.send().await.map_err(|_| {
-        AppError::Proxy(
-            "Could not reach the Ghostwriter proxy. Check that it is running.".into(),
-        )
+        AppError::Proxy("Could not reach the Ghostwriter proxy. Check that it is running.".into())
     })?;
     let status = response.status();
     let body = read_bounded_body(response).await?;
@@ -206,7 +208,14 @@ mod tests {
         let error = build_endpoint_url("", Some("draft")).unwrap_err();
         assert!(error.to_string().contains("not configured"));
         if option_env!("NEXT_PUBLIC_GHOSTWRITER_PROXY_URL").is_none() {
-            assert_eq!(configured_base_url(), if cfg!(debug_assertions) { DEFAULT_PROXY_URL } else { "" });
+            assert_eq!(
+                configured_base_url(),
+                if cfg!(debug_assertions) {
+                    DEFAULT_PROXY_URL
+                } else {
+                    ""
+                }
+            );
         }
     }
 
@@ -219,7 +228,11 @@ mod tests {
     fn spawn_single_response_server(
         status_line: &'static str,
         response_body: String,
-    ) -> (String, mpsc::Receiver<CapturedRequest>, thread::JoinHandle<()>) {
+    ) -> (
+        String,
+        mpsc::Receiver<CapturedRequest>,
+        thread::JoinHandle<()>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
