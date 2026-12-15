@@ -9,6 +9,10 @@ use crate::error::{AppError, AppResult};
 const MODEL: &str = "gpt-4.1-mini";
 const URL: &str = "https://api.openai.com/v1/chat/completions";
 const MAX_BODY_BYTES: usize = 256 * 1024;
+const NO_USAGE: Usage = Usage {
+    input: 0,
+    output: 0,
+};
 const GENERATION_FAILED: AppError =
     AppError::Drafting("Ghostwriter could not complete this request. Please try again.");
 
@@ -134,24 +138,25 @@ pub async fn generate(
     input: GenerateInput,
 ) -> AppResult<GenerateResult> {
     let reservation = budget::reserve(ledger, input.estimate())?;
-    let response = client
+    let response = match client
         .post(URL)
         .bearer_auth(key)
         .json(&input.request())
         .send()
         .await
-        .map_err(|_| GENERATION_FAILED)?;
+    {
+        Ok(response) => response,
+        Err(error) => {
+            if error.is_connect() || error.is_builder() {
+                budget::settle(ledger, reservation, NO_USAGE)?;
+            }
+            return Err(GENERATION_FAILED);
+        }
+    };
     let status = response.status();
     if !status.is_success() {
         if status.is_client_error() && status != StatusCode::REQUEST_TIMEOUT {
-            budget::settle(
-                ledger,
-                reservation,
-                Usage {
-                    input: 0,
-                    output: 0,
-                },
-            )?;
+            budget::settle(ledger, reservation, NO_USAGE)?;
         }
         if status == StatusCode::UNAUTHORIZED {
             return Err(AppError::Drafting(
@@ -195,7 +200,39 @@ pub async fn generate(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use reqwest::dns::{Name, Resolve, Resolving};
     use serde_json::json;
+    use std::{fs, io, sync::Arc};
+
+    struct FailingDns;
+
+    impl Resolve for FailingDns {
+        fn resolve(&self, _: Name) -> Resolving {
+            Box::pin(async { Err(io::Error::other("test DNS failure").into()) })
+        }
+    }
+
+    #[tokio::test]
+    async fn connection_failure_releases_reserved_spend_and_tokens() {
+        let client = Client::builder()
+            .no_proxy()
+            .dns_resolver(Arc::new(FailingDns))
+            .build()
+            .unwrap();
+        let input =
+            serde_json::from_value(json!({ "systemPrompt": "System", "userPrompt": "Draft" }))
+                .unwrap();
+        let dir = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+        fs::create_dir(&dir).unwrap();
+        let ledger = dir.join("usage.json");
+
+        assert!(generate(&client, &ledger, "test-key", input).await.is_err());
+        let usage: serde_json::Value = serde_json::from_slice(&fs::read(&ledger).unwrap()).unwrap();
+        fs::remove_dir_all(dir).unwrap();
+        assert_eq!(usage["spent"], 0);
+        assert_eq!(usage["tokens"], 0);
+        assert_eq!(usage["requests"], 1);
+    }
 
     #[test]
     fn completion_request_matches_proxy_defaults_and_message_order() {
