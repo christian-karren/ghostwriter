@@ -7,7 +7,8 @@ import { SampleImport } from "../_components/SampleImport";
 import { useStudio } from "../_components/StudioProvider";
 import { inputClass, textareaClass } from "../_components/ui";
 import { useData } from "../_lib/DataProvider";
-import { readScopedProfile, refreshScopedProfile } from "../_lib/profile";
+import { readScopedProfile, readStyleSpec, refreshScopedProfile } from "../_lib/profile";
+import { StyleSpecEvidence } from "./StyleSpecEvidence";
 import { profileDraftFormat, profileHref, profileIds, profileName } from "../_lib/profileLibrary.mjs";
 import { FORMATS, sampleFormat } from "../_lib/scopedVoice.mjs";
 import { deleteCorrection, deleteSample, hydrateSamples, readSample, updateSample } from "../_lib/storage";
@@ -202,6 +203,7 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
   const personal = voiceId === "self";
   const analysis = readScopedProfile(voiceId, sources);
   const formatAnalysis = analysis?.formats[format]?.text;
+  const styleSpec = readStyleSpec(voiceId, format, sources);
   const examples = sources.filter((source) => sampleFormat(source) === format);
   const preferences = personal ? corrections.corrections.filter((entry) =>
     (entry.voiceId ?? "self") === "self" && (!entry.format || entry.format === format)) : [];
@@ -216,7 +218,7 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
       <div className="profiles-formats" role="group" aria-label="Evidence format">
         {FORMATS.map((key) => <button key={key} aria-pressed={format === key} onClick={() => setFormat(key)}>{label[key]}</button>)}
       </div>
-      {examples.length > 0 && !formatAnalysis && <button className="profiles-button" disabled={busy} onClick={() => void run(async () => {
+      {examples.length > 0 && !styleSpec && <button className="profiles-button" disabled={busy} onClick={() => void run(async () => {
         await refreshScopedProfile(voiceId, await hydrateSamples(sources));
         setAnalysisVersion((version) => version + 1);
       })}>{busy ? "Working…" : "Analyze sources"}</button>}
@@ -226,7 +228,7 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
       <h2>{label[format]} evidence</h2>
       {examples.length ? <>
         <p className="profiles-meta">{documentCount(examples.length)} · {examples.reduce((total, source) => total + source.wordCount, 0).toLocaleString()} words</p>
-        {formatAnalysis && <p className="profiles-prose">{formatAnalysis}</p>}
+        {styleSpec ? <StyleSpecEvidence spec={styleSpec} /> : formatAnalysis && <p className="profiles-prose">{formatAnalysis}</p>}
         <ul className="profiles-evidence-sources">{examples.map((source) => <li key={source.id}>
           <button onClick={() => selectDocument(source.id)}>{source.name} <span aria-hidden="true">↗</span></button>
         </li>)}</ul>
