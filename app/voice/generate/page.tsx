@@ -10,7 +10,7 @@ import { generateText } from "../_lib/openai";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { listVoices } from "../_lib/storage";
 import { scrubForFormat } from "../_lib/styleGuard";
-import { acceptSuggestion, exportName, STUDIO_KEY, withStarter } from "../_lib/studioState";
+import { acceptSuggestion, exportName, STUDIO_KEY, STUDIO_STARTERS, withStarter } from "../_lib/studioState";
 import type { CanvasSelection, WritingFormat } from "../_lib/types";
 import { countWords } from "../_lib/words";
 
@@ -35,6 +35,7 @@ export default function WritingStudio() {
   const [feedback, setFeedback] = useState("");
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [focus, setFocus] = useState(false);
+  const [blankId, setBlankId] = useState<string | null>(null);
   const [fontSize, setFontSize] = useState(19);
   const canvas = useRef<HTMLTextAreaElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
@@ -44,7 +45,7 @@ export default function WritingStudio() {
   const uploadInFlight = useRef(false);
 
   useEffect(() => { listVoices().then(setVoices).catch(() => {}); }, [samples]);
-  useEffect(() => { setSelection(null); setError(""); setFeedback(""); }, [draft?.id]);
+  useEffect(() => { setSelection(null); setError(""); setFeedback(""); setFocus(false); }, [draft?.id]);
   useEffect(() => { transcript.current?.scrollTo({ top: transcript.current.scrollHeight, behavior: "smooth" }); }, [draft?.turns.length, busyId]);
 
   async function requestDraft(instruction?: string) {
@@ -111,7 +112,7 @@ export default function WritingStudio() {
         } else download(draft.canvas, exportName(draft.title));
       }
       finish(draft.id, action === "done");
-      setFeedback(action === "copy" ? "Copied. Your edits are ready to learn from." : action === "export" ? "Exported. Your edits are ready to learn from." : "Done. Your final draft is saved on this device.");
+      setFeedback(action === "copy" ? "Copied." : action === "export" ? "Exported." : "Done. Saved on this device.");
     } catch (error) { setError(action === "copy" ? "Could not copy. Select the text and copy with your keyboard, or export it instead." : error instanceof Error ? error.message : String(error)); }
   }
 
@@ -128,59 +129,63 @@ export default function WritingStudio() {
   const canClassifyArchive = draft.id.startsWith("archive-") && draft.turns.length === 1 &&
     draft.canvas === draft.baseline && draft.segments.length === 0 && !draft.suggestion;
   const sampleCount = samples.filter((s) => (s.voiceId ?? "self") === draft.voiceId && (!s.format || s.format === draft.format)).length;
+  const voiceSampleCount = samples.filter((s) => (s.voiceId ?? "self") === draft.voiceId).length;
+  const documentOpen = hasDraft || blankId === draft.id;
+  const sourcesHref = `/voice/profiles?voice=${encodeURIComponent(draft.voiceId)}`;
+  const controls = <div className="studio-format-row">
+    <label>Voice<select aria-label="Writing voice" value={draft.voiceId} disabled={hasDraft || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, voiceId: e.target.value }))}>
+      {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
+    <label>Format<select aria-label="Writing format" value={draft.format} disabled={(hasDraft && !canClassifyArchive) || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, format: e.target.value as WritingFormat }))}>
+      {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
+  </div>;
 
-  return <div className={`studio-workspace ${focus ? "studio-focus" : ""}`}>
+  return <div className={`studio-workspace studio-restrained ${documentOpen ? "studio-has-document" : "studio-is-new"} ${focus && documentOpen ? "studio-focus" : ""}`}>
+    <header className="studio-taskbar">
+      <input aria-label="Draft title" value={draft.title} maxLength={100} onChange={(e) => edit(draft.id, (d) => ({ ...d, title: e.target.value, updatedAt: Date.now() }))} />
+      {documentOpen && <div className="studio-finish-actions"><button disabled={!hasDraft} onClick={() => void complete("copy")}>Copy</button><button disabled={!hasDraft} onClick={() => void complete("export")}>Export</button>
+        <button className="studio-button-primary" disabled={!hasDraft || draft.done} onClick={() => void complete("done")}>Done</button></div>}
+    </header>
     {saveError && <div role="alert" className="studio-save-alert">{saveError} <button onClick={retrySave}>Retry saving</button></div>}
     <section className="studio-chat" aria-labelledby="conversation-title" onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => { e.preventDefault(); if (!busyId && !uploading) void attach(e.dataTransfer.files); }}>
-      <header className="studio-chat-header"><p className="studio-overline">A little context. Your own voice.</p><h1 id="conversation-title">What are we writing?</h1>
-        <p>Rough thoughts in. Something that sounds like you out.</p></header>
-      <div className="studio-format-row">
-        <label>Format<select aria-label="Writing format" value={draft.format} disabled={(hasDraft && !canClassifyArchive) || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, format: e.target.value as WritingFormat }))}>
-          {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
-        <label>Voice<select aria-label="Writing voice" value={draft.voiceId} disabled={hasDraft || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, voiceId: e.target.value }))}>
-          {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
-      </div>
-      <div className="studio-voice-evidence"><span className={`studio-status-dot ${sampleCount ? "has-evidence" : ""}`} />
-        {sampleCount ? `${sampleCount} writing ${sampleCount === 1 ? "sample" : "samples"} behind this voice` : "No samples for this voice yet"}
-        <button onClick={() => setMemoryOpen(true)}>{sampleCount ? "View" : "Add writing"}</button></div>
-      <div className="studio-transcript" ref={transcript} aria-live="polite" aria-relevant="additions">
-        {draft.turns.length === 0 && <div className="studio-chat-empty"><span className="studio-spark" aria-hidden>✳</span><h2>Start anywhere.</h2>
-          <p>Paste a thread, drop in your notes, or tell me the thing you can’t quite put into words.</p>
-          <div className="studio-starters">{([
-            ["email", "Turn these messy notes into an email"], ["tweet", "Help me make a point in a short post"], ["blog", "Find the story in these ideas"],
-          ] as const).map(([format, text]) =>
-            <button key={format} disabled={hasDraft || !!busyId} onClick={() => { edit(draft.id, (d) => withStarter(d, format, text)); composer.current?.focus(); }}>{text}<span aria-hidden>↗</span></button>)}</div>
-        </div>}
+      <header className="studio-chat-header">{documentOpen ? <><h2 id="conversation-title">Assistant</h2><Link href={sourcesHref}>Sources ({voiceSampleCount})</Link></> : <h1 id="conversation-title">New draft</h1>}</header>
+      {!documentOpen && controls}
+      {documentOpen && <details className="studio-brief-context"><summary>Context</summary><p>{draft.turns.find((turn) => turn.role === "user")?.content || "No initial context."}</p>
+        {draft.context.map((item) => <details key={item.id}><summary>{item.name}</summary><p>{item.text}</p></details>)}</details>}
+      {documentOpen && <details className="studio-conversation"><summary>Conversation</summary><div className="studio-transcript" ref={transcript} aria-live="polite" aria-relevant="additions">
         {draft.turns.map((turn, i) => <div key={i} className={`studio-turn studio-turn-${turn.role}`}>
           <span className="studio-overline">{turn.role === "user" ? "You" : "Ghostwriter"}</span>
           {turn.role === "user" ? <p>{turn.content}</p> : <><p>{i === 1 ? "Your draft is on the canvas. Edit it directly, or tell me what to change." : "I’ve proposed a revision. Review it on the canvas before applying."}</p>
             <details><summary>See generated text</summary><p>{turn.content}</p></details></>}
         </div>)}
         {busy && <p className="studio-drafting" role="status"><span className="studio-status-dot has-evidence" />Writing in your voice…</p>}
-      </div>
+      </div></details>}
+      {documentOpen && !sampleCount && <Link className="studio-missing-sources" href={sourcesHref}>Add {FORMATS.find((f) => f.id === draft.format)?.name.toLowerCase()} samples</Link>}
       <div className="studio-composer-area">
         {selection && <div className="studio-selection"><span>Revising selection · {countWords(selectedText)} words</span><button aria-label="Clear selection" onClick={() => setSelection(null)}>×</button></div>}
         {draft.context.length > 0 && <div className="studio-attachments">{draft.context.map((c) => <span key={c.id}>{c.name}<button aria-label={`Remove ${c.name}`} disabled={!!busyId || uploading}
           onClick={() => edit(draft.id, (d) => ({ ...d, context: d.context.filter((a) => a.id !== c.id) }))}>×</button></span>)}</div>}
         <form onSubmit={(e) => { e.preventDefault(); void requestDraft(); }} className="studio-composer">
           <label className="sr-only" htmlFor="context-dump">Context and writing instructions</label>
-          <textarea id="context-dump" ref={composer} rows={4} value={draft.composer} maxLength={30_000} disabled={!!busyId}
+          <textarea id="context-dump" ref={composer} rows={documentOpen ? 4 : 8} value={draft.composer} maxLength={30_000} disabled={!!busyId}
             onChange={(e) => edit(draft.id, (d) => ({ ...d, composer: e.target.value }))}
-            placeholder={selection ? "How should this passage change?" : hasDraft ? "Keep going. What should change?" : "Tell me what’s on your mind…"}
+            placeholder={selection ? "How should this passage change?" : documentOpen ? "Ask for a change…" : "What do you want to write? Add context, notes or a rough draft."}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void requestDraft(); } }} />
-          <div><button type="button" className="studio-attach" onClick={() => upload.current?.click()} disabled={!!busyId || uploading}>{uploading ? "Reading files…" : "+ Add context"}</button>
-            <button type="submit" className="studio-send" disabled={!!busyId || uploading || !draft.composer.trim()} aria-label={selection ? "Revise selection" : hasDraft ? "Propose revision" : "Write draft"}>{busy ? "Writing…" : selection ? "Revise selection ↑" : hasDraft ? "Revise ↑" : "Write draft ↑"}</button></div>
+          <div><button type="button" className="studio-attach" title="Attach PDF, text or Markdown" onClick={() => upload.current?.click()} disabled={!!busyId || uploading}>{uploading ? "Reading files…" : "+ Add context"}</button>
+            <button type="submit" className="studio-send" disabled={!!busyId || uploading || !draft.composer.trim()} aria-label={selection ? "Revise selection" : hasDraft ? "Propose revision" : "Write draft"}>{busy ? "Writing…" : selection ? "Revise selection ↑" : hasDraft ? "Suggest edit ↑" : "Draft ↑"}</button></div>
         </form>
         <input ref={upload} className="sr-only" type="file" multiple accept=".pdf,.txt,.md,.markdown" onChange={(e) => { if (e.target.files) void attach(e.target.files); }} />
-        <p className="studio-composer-hint">{selection ? "Only the selected passage will be revised." : "PDF, text or Markdown · ⌘ / Ctrl + Enter to write"}</p>
+        {selection && <p className="studio-composer-hint">Only the selected passage will be revised.</p>}
       </div>
+      {!documentOpen && <div className="studio-brief-bottom"><button onClick={() => setBlankId(draft.id)}>Open a blank document</button>
+        <details className="studio-starters"><summary>Starting points</summary>{STUDIO_STARTERS.map(({ format, instruction }) =>
+          <button key={format} disabled={!!busyId} onClick={() => { edit(draft.id, (d) => withStarter(d, format, instruction)); composer.current?.focus(); }}>{instruction}</button>)}</details>
+        {!sampleCount && <Link href={sourcesHref}>Add writing to {voices.find((v) => v.id === draft.voiceId)?.name ?? "this voice"}</Link>}</div>}
     </section>
 
-    <section className="studio-canvas" aria-label="Editable draft canvas">
-      <header className="studio-document-header"><div><p className="studio-overline">{FORMATS.find((f) => f.id === draft.format)?.name} <span aria-hidden> / </span> {draft.done ? "Finished" : "Work in progress"}</p>
-        <input aria-label="Draft title" value={draft.title} maxLength={100} onChange={(e) => edit(draft.id, (d) => ({ ...d, title: e.target.value, updatedAt: Date.now() }))} /></div>
-        <button className="studio-focus-toggle" aria-pressed={focus} onClick={() => setFocus(!focus)}>{focus ? "Show chat" : "Focus"}</button>
+    {documentOpen && <section className="studio-canvas" aria-label="Editable draft canvas">
+      <header className="studio-document-header">{controls}
+        <button className="studio-focus-toggle" aria-pressed={focus} onClick={() => setFocus(!focus)}>{focus ? "Show assistant" : "Focus"}</button>
       </header>
       <div className="studio-document-toolbar"><div className="studio-document-tools"><span className="font-serif">Newsreader</span><span aria-hidden>│</span>
         <button aria-label="Decrease text size" disabled={fontSize <= 15} onClick={() => setFontSize(Math.max(15, fontSize - 1))}>A−</button>
@@ -196,22 +201,18 @@ export default function WritingStudio() {
         }}>Apply revision</button><button className="studio-button" onClick={() => edit(draft.id, (d) => ({ ...d, suggestion: undefined }))}>Keep my draft</button></div>
       </div>}
       <div className={`studio-paper-wrap ${!hasDraft ? "is-empty" : ""}`}>
-        {!hasDraft && <div className="studio-paper-empty" aria-hidden><span>YOUR WORDS, WITHOUT THE BLANK PAGE.</span><h2>A place for your next thought.</h2><p>Give Ghostwriter a little context.<br />Your first draft will appear here, ready to make your own.</p></div>}
         <textarea ref={canvas} className="studio-paper" aria-label="Draft text" spellCheck value={draft.canvas} style={{ fontSize }}
-          onChange={(e) => { setSelection(null); edit(draft.id, (d) => ({ ...d, canvas: e.target.value, done: false, updatedAt: Date.now() })); }}
+          onChange={(e) => { setBlankId(draft.id); setSelection(null); edit(draft.id, (d) => ({ ...d, canvas: e.target.value, done: false, updatedAt: Date.now() })); }}
           onSelect={(e) => { const { selectionStart: start, selectionEnd: end } = e.currentTarget; setSelection(end > start ? { start, end } : null); }} />
       </div>
       <footer className="studio-document-footer"><div className="studio-counts">{countWords(draft.canvas).toLocaleString()} words{draft.format === "tweet" && <> · {Array.from(draft.canvas).length.toLocaleString()} characters</>}
         {draft.format === "blog" && hasDraft && <> · {Math.max(1, Math.ceil(countWords(draft.canvas) / 220))} min read</>}</div>
-        <div className="studio-finish-actions"><button disabled={!hasDraft} onClick={() => void complete("copy")}>Copy</button><button disabled={!hasDraft} onClick={() => void complete("export")}>Export .md</button>
-          <button className="studio-button-primary" disabled={!hasDraft || draft.done} onClick={() => void complete("done")}>{draft.done ? "Done ✓" : "Mark done"}</button></div>
+        <button onClick={() => { setFocus(false); requestAnimationFrame(() => composer.current?.focus()); }}>Suggest edit</button>
       </footer>
-    </section>
+    </section>}
     <div className="studio-bottom-status" role="status" aria-live="polite">
-      {error ? <span className="studio-error" role="alert">{error}</span> : learningId ? <span>Learning from your edits in the background…</span> : <span>{feedback || notice || "Your draft. Your final say."}</span>}
-      {(failed > 0 || notice) && <button onClick={() => setMemoryOpen(true)}>{failed ? `${failed} learning ${failed === 1 ? "retry" : "retries"} waiting` : "View memory →"}</button>}
-      {draft.format === "email" && hasDraft && <span className="studio-email-handoff">Copy your finished email into your mail app. Nothing is sent automatically.</span>}
-      {!sampleCount && !hasDraft && <Link href="/voice/samples">Add a sample to get closer to your voice →</Link>}
+      {error ? <span className="studio-error" role="alert">{error}</span> : learningId ? <span>Learning from your edits…</span> : <span>{feedback || notice}</span>}
+      {failed > 0 ? <button onClick={() => setMemoryOpen(true)}>{failed} learning {failed === 1 ? "retry" : "retries"} waiting</button> : notice && <Link href={`${sourcesHref}&tab=voice`}>View preferences</Link>}
     </div>
   </div>;
 }

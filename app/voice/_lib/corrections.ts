@@ -1,7 +1,7 @@
 "use client";
 
 import { generateText } from "./openai";
-import { correctionLessons } from "./correctionMemory.mjs";
+import { skipSourceLedCorrections } from "./correctionMemory.mjs";
 import { createCorrectionQueue } from "./correctionQueue.mjs";
 import {
   appendCorrection,
@@ -120,11 +120,11 @@ type RecordCorrectionOptions = {
 };
 
 export const recordCorrection: (opts: RecordCorrectionOptions) =>
-  Promise<{ correction: Correction; digestError?: string }> = createCorrectionQueue({
+  Promise<{ correction: Correction; digestError?: string }> = skipSourceLedCorrections(createCorrectionQueue({
   read: loadCorrections,
   append: appendCorrection,
   async create(id, { request, draft, rewrite, note, voiceId, format }: RecordCorrectionOptions) {
-    const lessons = await correctionLessons(voiceId, () => extractLessons({ request, draft, rewrite, note }));
+    const lessons = await extractLessons({ request, draft, rewrite, note });
     return {
       id,
       createdAt: Date.now(),
@@ -150,7 +150,7 @@ export const recordCorrection: (opts: RecordCorrectionOptions) =>
       machine: true,
     });
   },
-});
+}));
 
 function parseLessons(raw: string): string[] {
   const lines = raw.split("\n");
