@@ -139,6 +139,23 @@ test("reservations use UTF-8 byte upper bounds and invalid limits fail closed", 
   assert.throws(() => limits({ GW_MAX_SPEND_USD: "Infinity" }));
 });
 
+test("oversized Unicode context gets actionable non-retry advice without consuming quota", async () => {
+  const s = setup();
+  const input = { ...payload, userPrompt: "日".repeat(34_000), maxOutputTokens: 2048 };
+  const rejected = await s.ledger.fetch(request("draft", input));
+  assert.equal(rejected.status, 413);
+  const { error } = await rejected.json();
+  assert.match(error, /Shorten the context or use fewer writing samples/);
+  assert.doesNotMatch(error, /tomorrow/);
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.storage.values.size, 0);
+  assert.equal((await s.ledger.fetch(request())).status, 200);
+  assert.equal(s.calls.length, 1);
+  const ipCapped = setup({ GW_IP_DAILY_TOKENS: "100" });
+  assert.equal((await ipCapped.ledger.fetch(request())).status, 413);
+  assert.equal(ipCapped.calls.length, 0);
+});
+
 test("default hosted allowance admits a four-exemplar blog and ten-article profile analysis", async () => {
   const s = setup();
   const samples = Array.from({ length: 10 }, (_, index) => ({ id: String(index), format: "blog", content: String(index) + " A concrete example makes an argument legible.".repeat(100) }));

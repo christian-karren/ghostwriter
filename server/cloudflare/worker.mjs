@@ -87,6 +87,9 @@ export class QuotaLedger {
       for (const key of keys) {
         const count = data.get(key) ?? { requests: 0, tokens: 0 };
         const ip = key.includes(":ip:");
+        if (tokens > (ip ? config.ipTokens : config.tokens)) {
+          return { status: 413, error: "This request is larger than your Ghostwriter token allowance. Shorten the context or use fewer writing samples." };
+        }
         if (count.requests + 1 > (ip ? config.ipRequests : config.requests) ||
           count.tokens + tokens > (ip ? config.ipTokens : config.tokens)) {
           return { error: "Your daily Ghostwriter limit has been reached. Try again tomorrow (UTC)." };
@@ -127,7 +130,7 @@ export class QuotaLedger {
     let ticket;
     try {
       ticket = await this.reserve(identities, estimate(parsed.input));
-      if (ticket.error) return json(429, { error: ticket.error });
+      if (ticket.error) return json(ticket.status ?? 429, { error: ticket.error });
       const generate = createOpenAI({ key: this.env.OPENAI_API_KEY, fetchImpl: this.fetchImpl });
       const { usage, ...result } = await generate(parsed.input);
       await this.settle(ticket.id, usage);
