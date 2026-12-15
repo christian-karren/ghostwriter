@@ -3,7 +3,7 @@
 import { useEffect, useState } from "react";
 
 import { Banner, Card, FieldLabel, PageHeader, PrimaryButton, SecondaryButton, inputClass, textareaClass } from "../_components/ui";
-import { arrangeReplies, fooled, foolRate, type BlindResult, type Choice } from "../_lib/blind.mjs";
+import { arrangeReplies, blindDraftInput, fooled, foolRate, type BlindResult, type Choice } from "../_lib/blind.mjs";
 import { generateText } from "../_lib/openai";
 import { listVoices } from "../_lib/storage";
 import { prepareDraftRequest } from "../_lib/prompt";
@@ -39,7 +39,7 @@ export default function BlindTestPage() {
     setPending(true);
     setError("");
     try {
-      const request = await prepareDraftRequest({ voiceId, format, request: incoming, heldOut: reply });
+      const request = await prepareDraftRequest({ voiceId, format, ...blindDraftInput(format, incoming, reply) });
       const result = await generateText(request);
       setPair(arrangeReplies(reply.trim(), scrubForFormat(result.text, format), Math.random() < 0.5));
     } catch (err) {
@@ -83,7 +83,7 @@ export default function BlindTestPage() {
                 </select></div>
             </div>
             <div className="space-y-2">
-              <FieldLabel htmlFor="incoming">Writing brief or incoming message</FieldLabel>
+              <FieldLabel htmlFor="incoming">{format === "email" ? "Incoming message" : "Writing brief"}</FieldLabel>
               <textarea id="incoming" className={textareaClass} rows={5} value={incoming} disabled={pending} onChange={(event) => setIncoming(event.target.value)} />
             </div>
             <div className="space-y-2">
