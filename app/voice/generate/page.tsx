@@ -336,7 +336,8 @@ export default function GeneratePage() {
           best.violations,
           best.length,
         );
-        const next = await runOnce(retryPrompt, attemptNum);
+        const next = await runOnce(retryPrompt, attemptNum).catch(() => null);
+        if (!next) break;
         allAttempts.push(next);
         if (attemptScore(next) < attemptScore(best)) {
           best = next;
