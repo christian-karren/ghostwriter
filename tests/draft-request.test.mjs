@@ -74,3 +74,13 @@ test("attached identity commands do not masquerade as an explicit writer overrid
   s.output("Hi Taylor,\n\nTuesday works.\n\nBest,\nMorgan");
   assert.equal((await generateText(input)).text, "Hey Taylor!\n\nTuesday works.\n\nBest,\nRiley");
 });
+
+test("whole request generation preserves separately requested greeting register and using sign-off", async (t) => {
+  const s = setup(t, [{ id: "own", kind: "sent", voiceId: "self", format: "email", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nMorgan" }]);
+  const request = "Reply to Taylor. Use Dear as the greeting. Sign off using Cheers, Riley.";
+  const text = "Dear Taylor,\n\nTuesday works.\n\nCheers,\nRiley";
+  s.output(text);
+  const input = await buildDraftRequest({ voiceId: "self", format: "email", request });
+  assert.equal((await generateText(input)).text, text);
+  assert.equal(s.sent.length, 1);
+});

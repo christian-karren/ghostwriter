@@ -120,11 +120,12 @@ function requestedIdentity(value, instruction, kind) {
   if (!value || hasDraftPlaceholder(value, false)) return false;
   const normalize = (/** @type {string} */ text) => text.replace(/["“”]/g, "").replace(/[‘’]/g, "'").replace(/[,!]/g, " ").replace(/\s+/g, " ").trim();
   const part = normalize(value).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-  const command = kind === "greeting"
-    ? "(?:(?:start|begin|open)(?: the (?:email|message|reply))?(?: with)?|(?:use|keep)(?: the| my)? greeting(?: as| of)?|greeting)"
-    : "(?:sign(?:[ -]?off)?(?: it| the (?:email|message|reply))?(?: as| with)?|(?:end|finish|close)(?: it| the (?:email|message|reply))? with|(?:use|keep)(?: the| my)? (?:signature|closing)(?: as| of)?|signature|my (?:full )?name(?: is)?)";
-  const input = normalize(instruction);
   const label = kind === "greeting" ? "greeting|salutation|opening" : "signature|sign[- ]?off|closing|sender(?: name)?";
+  const subject = "(?: (?:it|(?:the|this|my) (?:email|message|reply)))?";
+  const connector = "(?: (?:as|of|with|using))?";
+  const action = kind === "greeting" ? `(?:start|begin|open)${subject}` : `(?:sign(?:[ -]?off)?${subject}(?: off)?|(?:end|finish|close)${subject})`;
+  const command = `(?:${action}${connector}|(?:(?:use|keep)(?: the| my)? )?(?:${label})${connector}${kind === "signature" ? "|my (?:full )?name(?: is)?" : ""})`;
+  const input = normalize(instruction);
   const patterns = [
     `\\b${command}[ :=]*['’]?${part}(?=$|[\\s.!?;:'’])`,
     `\\b(?:use|keep)\\s+['’]?${part}\\s*['’]?\\s+as (?:the |my )?(?:${label})\\b`,
@@ -144,9 +145,11 @@ export function applyEmailIdentity(text, { greeting, signature }, userInput = ""
     const name = match[2]?.trim();
     const supplied = name && !hasDraftPlaceholder(name) &&
       new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(userInput);
-    if (requestedIdentity(match[0], instruction, "greeting") || (!greeting && supplied)) {
+    const requested = requestedIdentity(match[0], instruction, "greeting");
+    const register = requestedIdentity(match[1], instruction, "greeting");
+    if (requested || (!greeting && supplied) || (register && (!name || supplied))) {
       lines.unshift(match[0]);
-    } else if (greeting && (supplied || greeting.bare)) {
+    } else if (!register && greeting && (supplied || greeting.bare)) {
       lines.unshift(greeting.word + (supplied ? " " + name : "") + greeting.punctuation);
     }
   }

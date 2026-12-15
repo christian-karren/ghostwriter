@@ -152,3 +152,30 @@ test("identity values can precede their greeting or signature instruction", () =
   assert.equal(applyEmailIdentity(draft, identity, "Use ‘Dear Taylor,’ as the greeting. Use ‘Cheers, Alex’ as the sign-off."), draft);
   assert.equal(applyEmailIdentity(draft, identity, "Do not use ‘Dear Taylor,’ as the greeting. Do not use ‘Cheers, Alex’ as the signature."), "Hey Taylor!\n\nTuesday works.\n\nBest,\nRiley");
 });
+
+test("a requested greeting register is independent of the supplied recipient name", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nRiley" }], "self");
+  const draft = "Dear Taylor,\n\nTuesday works.\n\nBest,\nRiley";
+  for (const directive of ["Use Dear as the greeting.", "Use the greeting Dear.", "Begin the reply using Dear.", "Greeting: Dear."]) {
+    assert.equal(applyEmailIdentity(draft, identity, `Reply to Taylor. ${directive}`), draft, directive);
+  }
+  assert.equal(applyEmailIdentity(draft, identity, "Use Dear as the greeting."), "Tuesday works.\n\nBest,\nRiley", "A register override does not authorize an invented recipient");
+  const apostrophe = draft.replace("Taylor", "Taylor O'Neil");
+  assert.equal(applyEmailIdentity(apostrophe, identity, "Use “Dear Taylor O’Neil,” as the greeting."), apostrophe);
+});
+
+test("identity actions share as, with and using connectors", () => {
+  const source = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nMorgan" }], "self");
+  const empty = inferEmailIdentity([], "self");
+  const draft = "Tuesday works.\n\nCheers,\nRiley";
+  for (const identity of [source, empty]) {
+    for (const action of ["Sign off", "Sign it off", "End the reply", "Use my signature"]) {
+      for (const connector of ["as", "with", "using"]) {
+        const directive = `${action} ${connector} Cheers, Riley.`;
+        assert.equal(applyEmailIdentity(draft, identity, directive), draft, directive);
+      }
+    }
+    assert.equal(applyEmailIdentity("Tuesday works.\n\nCheers,", identity, "End the reply using Cheers, without a name."), "Tuesday works.\n\nCheers,");
+  }
+  assert.equal(applyEmailIdentity(draft, source, "Do not sign off using Cheers, Riley."), "Tuesday works.\n\nBest,\nMorgan");
+});
