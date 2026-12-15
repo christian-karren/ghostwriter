@@ -48,11 +48,28 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [persist]);
 
   useEffect(() => {
-    try {
-      const next = parseStudio(localStorage.getItem(STUDIO_KEY));
-      stateRef.current = next;
-      setState(next);
-    } catch (error) { setLoadError(error instanceof Error ? error.message : String(error)); }
+    // A studio is one durable document store. Hold a browser-wide writer lease
+    // instead of allowing an old window to replace a newer window's drafts.
+    let mounted = true;
+    let release: (() => void) | undefined;
+    if (!navigator.locks) {
+      setLoadError("This browser cannot protect concurrent editing. Open Ghostwriter in a current browser or the desktop app. Your saved writing is unchanged.");
+      return;
+    }
+    void navigator.locks.request(STUDIO_KEY, { ifAvailable: true }, async (lock) => {
+      if (!mounted) return;
+      if (!lock) {
+        setLoadError("Your writing studio is open in another window. Use that window, or close it and reload this one. Your saved writing is unchanged.");
+        return;
+      }
+      try {
+        const next = parseStudio(localStorage.getItem(STUDIO_KEY));
+        stateRef.current = next;
+        setState(next);
+        await new Promise<void>((resolve) => { release = resolve; });
+      } catch (error) { setLoadError(error instanceof Error ? error.message : String(error)); }
+    }).catch(() => { if (mounted) setLoadError("Could not safely open your writing studio. Reload this window to try again; your saved writing is unchanged."); });
+    return () => { mounted = false; release?.(); };
   }, []);
 
   // Warn only when the latest text has not reached durable storage.
