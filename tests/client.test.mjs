@@ -80,3 +80,16 @@ test("native draft output uses selected-source identity without sending client-o
   assert.deepEqual(invoke.mock.calls[0].arguments[1].input, request);
   assert.equal(invoke.mock.callCount(), 1);
 });
+
+test("unresolved body placeholders reject the draft without a retry", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({
+    ...result, text: "Hi [Recipient],\n\nImagine sending it to [Company].\n\nBest,\n[Your Name]",
+  }));
+  await assert.rejects(generateText({
+    systemPrompt: "System",
+    messages: [{ role: "user", content: "Send my reply" }],
+    styleRates: [{ id: "imagine", count: 0, words: 500, perThousand: 0 }],
+    draftOutput: { emailIdentity: { greeting: undefined, signature: "Riley" } },
+  }), { message: "Draft contained placeholders. Your current draft is unchanged; try again with more detail." });
+  assert.equal(fetch.mock.callCount(), 1);
+});

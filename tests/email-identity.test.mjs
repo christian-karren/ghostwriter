@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { applyEmailIdentity, emailIdentityInstruction, inferEmailIdentity, stripDraftPlaceholders } from "../app/voice/_lib/emailIdentity.mjs";
+import { applyEmailIdentity, emailIdentityInstruction, hasDraftPlaceholder, inferEmailIdentity } from "../app/voice/_lib/emailIdentity.mjs";
 import { stripSentBody } from "../app/voice/_lib/sentMail.mjs";
 
 test("uses only selected voice email evidence; bare greetings and sender names are not guessed", () => {
@@ -21,14 +21,19 @@ test("uses only selected voice email evidence; bare greetings and sender names a
   assert.doesNotMatch(emailIdentityInstruction(author), /Riley|Taylor|Jamie/);
 });
 
-test("ignores template placeholders in evidence and strips generated slots without breaking Markdown", () => {
+test("ignores template evidence and normalizes only the greeting and signature", () => {
   const identity = inferEmailIdentity([{ format: "email", content:
     "Hi [Recipient],\n\nWe should talk.\n\nBest,\n[Your Name]" }], "self");
   assert.equal(identity.greeting, undefined);
   assert.equal(identity.signature, "");
-  const output = stripDraftPlaceholders("Hi [Recipient],\n\nI can send it to [Company].\n\nBest,\n[Your Name]");
-  assert.equal(applyEmailIdentity(output, identity), "I can send it to.");
-  assert.equal(stripDraftPlaceholders("See the [Company](https://example.test) or [1].\n\n{{insert_date}}"), "See the [Company](https://example.test) or [1].");
+  const output = applyEmailIdentity("Hi [Recipient],\n\nI can send it to [Company].\n\nBest,\n[Your Name]", identity);
+  assert.equal(output, "I can send it to [Company].");
+  assert.ok(hasDraftPlaceholder(output));
+  const supported = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nBest,\nRiley" }], "self");
+  assert.equal(applyEmailIdentity("I’ll send it.\n\nBest,\n[Your Name]", supported), "I’ll send it.\n\nBest,\nRiley");
+  const markdown = "See the [Company](https://example.test) or [1].";
+  assert.equal(hasDraftPlaceholder(markdown), false);
+  assert.equal(hasDraftPlaceholder(markdown + "\n\n{{insert_date}}"), true);
   assert.equal(applyEmailIdentity("Thank you.", identity), "Thank you.");
 });
 

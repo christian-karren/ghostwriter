@@ -3,7 +3,7 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ChatTurn } from "./types";
 import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
-import { applyEmailIdentity, stripDraftPlaceholders, type inferEmailIdentity } from "./emailIdentity.mjs";
+import { applyEmailIdentity, hasDraftPlaceholder, type inferEmailIdentity } from "./emailIdentity.mjs";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
@@ -39,13 +39,17 @@ function deviceId() {
 }
 
 export async function generateText({ styleRates, draftOutput, ...request }: GenerateOptions): Promise<GenerateResult> {
-  const result = styleRates && request.messages
-    ? await generateWithVoiceRetry({ ...request, messages: request.messages }, sendOnce, styleRates)
-    : await sendOnce(request);
-  if (!draftOutput) return result;
-  const text = stripDraftPlaceholders(result.text);
   const userInput = request.messages?.filter(({ role }) => role === "user").map(({ content }) => content).join("\n") ?? request.userPrompt;
-  return { ...result, text: draftOutput.emailIdentity ? applyEmailIdentity(text, draftOutput.emailIdentity, userInput) : text };
+  const send = async (input: TransportOptions) => {
+    const result = await sendOnce(input);
+    if (!draftOutput) return result;
+    const text = draftOutput.emailIdentity ? applyEmailIdentity(result.text, draftOutput.emailIdentity, userInput) : result.text;
+    if (hasDraftPlaceholder(text)) throw new Error("Draft contained placeholders. Your current draft is unchanged; try again with more detail.");
+    return { ...result, text };
+  };
+  return styleRates && request.messages
+    ? generateWithVoiceRetry({ ...request, messages: request.messages }, send, styleRates)
+    : send(request);
 }
 
 async function sendOnce({ operation = "draft", ...request }: TransportOptions): Promise<GenerateResult> {
