@@ -1,4 +1,4 @@
-import { stripSentBody } from "./sentMail.mjs";
+import { isReplyAttribution, stripSentBody } from "./sentMail.mjs";
 
 /** @param {string} name */
 export function authorSlug(name) {
@@ -10,14 +10,50 @@ export function authorSlug(name) {
 /** @param {string} text */
 export function detectFormat(text) {
   const trimmed = text.trim();
-  if (/^(?:From|To|Subject):\s|^(?:hi|hey|hello|dear)\b[^\n]*[,!:]\s*\n|^On .+\bwrote:\s*$|^(?:Sent from my\b|Get Outlook for\b)/im.test(trimmed)) return "email";
-  if (!/\n\s*\n|^#{1,6}\s/m.test(trimmed) && Array.from(trimmed).length <= 280) return "tweet";
+  let fence = "";
+  let hasFence = false;
+  const prose = trimmed.split(/\r?\n/).map((line) => {
+    if (fence) {
+      const closing = /^ {0,3}(`{3,}|~{3,})[ \t]*$/.exec(line)?.[1];
+      if (closing?.startsWith(fence)) fence = "";
+      return "";
+    }
+    const opening = /^ {0,3}(`{3,}|~{3,})/.exec(line)?.[1];
+    if (!opening) return line;
+    fence = opening;
+    hasFence = true;
+    return "";
+  }).join("\n").trimStart();
+  if (/^#{1,6}\s/m.test(prose)) return "blog";
+  if (/^(?:(?:re|fwd):[^\n]*\n\s*)?(?:hi|hey|hello|dear)\b[^\n]*[,!:][ \t]*\n/i.test(prose) ||
+    /^(?:From|To|Subject):\s|^(?:Sent from my\b|Get Outlook for\b)/im.test(prose) ||
+    prose.split("\n").some(isReplyAttribution)) return "email";
+  if (hasFence) return "blog";
+  if (!/\n\s*\n|^\s*>/m.test(trimmed) && Array.from(trimmed).length <= 280) return "tweet";
   return "blog";
 }
 
 /** @param {string} text @param {string} format */
 export function sampleImportContent(text, format) {
-  return format === "email" ? stripSentBody(text) : text.trim();
+  const content = text.trim();
+  if (format !== "email") return content;
+  const normalized = content.replace(/\r\n?/g, "\n");
+  const separator = normalized.indexOf("\n\n");
+  const headers = separator < 0 ? "" : normalized.slice(0, separator);
+  const outlookExport = /^From:/i.test(headers) &&
+    /^(?:Sent|Date):/im.test(headers) && /^To:/im.test(headers) && /^Subject:/im.test(headers) &&
+    headers.split("\n").every((line) => /^(?:[\w-]+:|[ \t])/.test(line));
+  return stripSentBody(outlookExport ? normalized.slice(separator + 2) : normalized);
+}
+
+/** @param {{content: string, format?: string, kind?: string}[]} samples */
+export function existingEmailBodies(samples) {
+  return new Set(samples.flatMap(({ content, format, kind }) => {
+    const raw = content.trim();
+    const body = (format ? format === "email" : kind === "sent" || detectFormat(raw) === "email")
+      ? sampleImportContent(raw, "email") : raw;
+    return [raw, body].filter(Boolean);
+  }));
 }
 
 /** @param {string} text */

@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from "react";
 import { addSample, hydrateSamples, isTauriEnv, listVoices, loadSamples } from "../_lib/storage";
 import { refreshScopedProfile } from "../_lib/profile";
-import { authorSlug, detectFormat, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
+import { authorSlug, detectFormat, existingEmailBodies, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
 import { isMbox, parseSentMail, senderAddresses } from "../_lib/sentMail.mjs";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { FORMATS } from "../_lib/scopedVoice.mjs";
@@ -64,8 +64,7 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
     const readMail = async (raw: string | Uint8Array) => {
       const saved = voice === "new" ? [] : await hydrateSamples((await loadSamples())
         .filter((sample) => (sample.voiceId ?? "self") === voice));
-      const existing = new Set([...saved, ...entries.filter((item) => item.sent), ...items.filter((item) => item.sent)]
-        .map((item) => item.content.trim()));
+      const existing = existingEmailBodies([...saved, ...entries.filter((item) => item.sent), ...items.filter((item) => item.sent)]);
       const messages = await parseSentMail(raw, senderAddresses(sender), { existing });
       if (!messages.length) throw new Error("No new messages matched the sending address.");
       for (const message of messages) add(message.name, message.content, true, undefined, message.sourceDate);
@@ -120,14 +119,17 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
         setVoices(await listVoices());
         throw new Error("An author voice with this name already exists. Select it or enter a different name.");
       }
-      const existing = new Set((await hydrateSamples(matching)).map((s) => s.content.trim()));
+      const savedSamples = await hydrateSamples(matching);
+      const existing = new Set(savedSamples.map((s) => s.content.trim()));
+      const existingEmail = existingEmailBodies(savedSamples);
       for (const item of entries) {
         const content = reviewedContent(item);
         if (!content) throw new Error(`${item.name}: no authored text remains. Remove it or change its format.`);
-        if (!existing.has(content)) {
+        if (!existing.has(content) && (item.format !== "email" || !existingEmail.has(content))) {
           await addSample({ name: item.name, kind: item.sent ? "sent" : voiceId === "self" ? "own" : "liked",
             bytes: new TextEncoder().encode(content), mimeType: "text/plain", format: item.format, voiceId, sourceDate: item.sourceDate });
           existing.add(content);
+          if (item.format === "email") existingEmail.add(content);
           saved++;
         }
         setEntries((previous) => previous.filter((entry) => entry.id !== item.id));
