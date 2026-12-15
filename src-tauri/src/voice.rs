@@ -136,19 +136,6 @@ pub async fn write_profile(root: &DataRoot, input: WriteProfileInput) -> AppResu
     Ok(())
 }
 
-pub async fn clear_profile(root: &DataRoot) -> AppResult<()> {
-    let md = root.voice_profile_md();
-    let meta = root.voice_profile_meta();
-    if md.exists() {
-        snapshot_backup(root, &md, "profile").await?;
-        tokio::fs::remove_file(&md).await.ok();
-    }
-    if meta.exists() {
-        tokio::fs::remove_file(&meta).await.ok();
-    }
-    Ok(())
-}
-
 pub async fn read_digest(root: &DataRoot) -> AppResult<DigestReadResult> {
     let md_path = root.voice_corrections_md();
     let meta_path = root.voice_corrections_meta();

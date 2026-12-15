@@ -104,15 +104,6 @@ export function PrimaryButton({
   );
 }
 
-export function AccentButton(props: {
-  children: ReactNode;
-  onClick?: () => void;
-  disabled?: boolean;
-  className?: string;
-}) {
-  return <PrimaryButton {...props} />;
-}
-
 export function SecondaryButton({
   children,
   onClick,

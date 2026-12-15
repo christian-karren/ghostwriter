@@ -1,5 +1,5 @@
 /** @param {string | undefined} voiceId */
-export const usesLearnedStyle = (voiceId) => (voiceId ?? "self") === "self";
+const usesLearnedStyle = (voiceId) => (voiceId ?? "self") === "self";
 
 /**
  * @template {{id?: string, voiceId?: string, format?: import("./types").WritingFormat}} Options
@@ -44,19 +44,15 @@ export function resolveCorrectionsDigest(corrections, digest) {
 }
 
 /**
- * @param {{corrections: {id: string, voiceId?: string, format?: string, draft: string, rewrite: string, lessons: string[]}[], digest: string, digestUserEdited?: boolean}} log
- * @param {{voiceId: string, format: string, heldOut?: string}} scope
+ * @param {{corrections: {voiceId?: string, format?: string, lessons: string[]}[], digest: string, digestUserEdited?: boolean}} log
+ * @param {{voiceId: string, format: string}} scope
  */
-export function draftingGuidance(log, { voiceId, format, heldOut = "" }) {
-  const normalize = (text) => text.trim().replace(/\s+/g, " ").toLowerCase();
-  const holdout = normalize(heldOut);
-  const containsHoldout = (text) => !!holdout && normalize(text).includes(holdout);
-  const guidance = !containsHoldout(log.digest) && (log.digestUserEdited || (voiceId === "self" && !holdout))
+export function draftingGuidance(log, { voiceId, format }) {
+  const guidance = (log.digestUserEdited || voiceId === "self")
     ? log.digest.trim() : "";
   const lessons = log.corrections
     .filter((c) => usesLearnedStyle(voiceId) && (c.voiceId ?? "self") === voiceId &&
-      (c.format === format || (!c.format && voiceId === "self" && !guidance && !log.digestUserEdited)) &&
-      !containsHoldout(c.draft) && !containsHoldout(c.rewrite))
-    .slice(0, 25).flatMap((c) => c.lessons.filter((lesson) => !containsHoldout(lesson)));
+      (c.format === format || (!c.format && voiceId === "self" && !guidance && !log.digestUserEdited)))
+    .slice(0, 25).flatMap((c) => c.lessons);
   return { guidance, lessons };
 }

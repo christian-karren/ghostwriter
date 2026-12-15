@@ -108,12 +108,6 @@ async fn write_profile(app: AppHandle, input: voice::WriteProfileInput) -> AppRe
 }
 
 #[tauri::command]
-async fn clear_profile(app: AppHandle) -> AppResult<()> {
-    let r = root(&app).await?;
-    voice::clear_profile(&r).await
-}
-
-#[tauri::command]
 async fn read_corrections_digest(app: AppHandle) -> AppResult<voice::DigestReadResult> {
     let r = root(&app).await?;
     voice::read_digest(&r).await
@@ -129,12 +123,6 @@ async fn write_corrections_digest(app: AppHandle, input: voice::WriteDigestInput
 async fn list_corrections(app: AppHandle) -> AppResult<Vec<corrections::Correction>> {
     let r = root(&app).await?;
     corrections::list(&r).await
-}
-
-#[tauri::command]
-async fn read_correction(app: AppHandle, id: String) -> AppResult<corrections::Correction> {
-    let r = root(&app).await?;
-    corrections::read(&r, &id).await
 }
 
 #[tauri::command]
@@ -162,12 +150,6 @@ async fn write_settings(app: AppHandle, settings: settings::Settings) -> AppResu
 }
 
 #[tauri::command]
-async fn archive_generation(app: AppHandle, input: history::ArchiveGenerationInput) -> AppResult<String> {
-    let r = root(&app).await?;
-    history::archive(&r, input).await
-}
-
-#[tauri::command]
 async fn list_generations(app: AppHandle) -> AppResult<Vec<history::GenerationSummary>> {
     let r = root(&app).await?;
     history::list(&r).await
@@ -177,12 +159,6 @@ async fn list_generations(app: AppHandle) -> AppResult<Vec<history::GenerationSu
 async fn read_generation(app: AppHandle, id: String) -> AppResult<history::GenerationFull> {
     let r = root(&app).await?;
     history::read(&r, &id).await
-}
-
-#[tauri::command]
-async fn delete_generation(app: AppHandle, id: String) -> AppResult<()> {
-    let r = root(&app).await?;
-    history::delete(&r, &id).await
 }
 
 #[tauri::command]
@@ -237,19 +213,15 @@ pub fn run() {
             delete_sample,
             read_profile,
             write_profile,
-            clear_profile,
             read_corrections_digest,
             write_corrections_digest,
             list_corrections,
-            read_correction,
             append_correction,
             delete_correction,
             read_settings,
             write_settings,
-            archive_generation,
             list_generations,
             read_generation,
-            delete_generation,
             open_data_dir,
             draft_export::export_draft,
         ])

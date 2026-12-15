@@ -79,12 +79,6 @@ pub async fn list(root: &DataRoot) -> AppResult<Vec<Correction>> {
     Ok(out)
 }
 
-pub async fn read(root: &DataRoot, id: &str) -> AppResult<Correction> {
-    let path = find_path_by_id(root, id).await?;
-    let bytes = tokio::fs::read(&path).await?;
-    Ok(serde_json::from_slice(&bytes)?)
-}
-
 pub async fn append(root: &DataRoot, c: Correction) -> AppResult<Correction> {
     let dir = root.voice_corrections_dir();
     tokio::fs::create_dir_all(&dir).await?;

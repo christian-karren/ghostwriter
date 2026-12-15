@@ -4,7 +4,6 @@ import { invoke } from "@tauri-apps/api/core";
 import { resolveCorrectionsDigest } from "../correctionMemory.mjs";
 
 import type {
-  ArchiveGenerationInput,
   Correction,
   CorrectionsLog,
   GenerationFull,
@@ -148,10 +147,6 @@ export async function saveProfile(
   });
 }
 
-export async function clearProfile(): Promise<void> {
-  await invoke("clear_profile");
-}
-
 /* corrections */
 
 type DigestReadRaw = {
@@ -219,34 +214,12 @@ export async function clearCorrections(): Promise<void> {
 
 /* history */
 
-export async function archiveGeneration(
-  input: ArchiveGenerationInput,
-): Promise<string> {
-  return invoke<string>("archive_generation", {
-    input: {
-      request: input.request,
-      source: input.source ?? null,
-      systemPrompt: input.systemPrompt,
-      draftV1: input.draftV1,
-      violationsV1: input.violationsV1,
-      draftV2: input.draftV2 ?? null,
-      violationsV2: input.violationsV2 ?? null,
-      finalText: input.finalText,
-      meta: input.meta,
-    },
-  });
-}
-
 export async function listGenerations(): Promise<GenerationSummary[]> {
   return invoke<GenerationSummary[]>("list_generations");
 }
 
 export async function readGeneration(id: string): Promise<GenerationFull> {
   return invoke<GenerationFull>("read_generation", { id });
-}
-
-export async function deleteGeneration(id: string): Promise<void> {
-  await invoke("delete_generation", { id });
 }
 
 /* misc */
