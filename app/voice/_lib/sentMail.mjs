@@ -21,8 +21,10 @@ export function stripSentBody(body, fromMbox = false) {
       lines.slice(i + 1, i + 6).filter((next) => /^\s*(?:Sent|Date|To|Subject):/i.test(next)).length >= 2;
     if (QUOTE_BLOCK.test(line) || outlookQuote || SIGNATURE.test(line.trim())) break;
     if (/^\s*>/.test(line) && !(fromMbox && /^>+From /.test(line))) continue;
-    const attributionLines = /^\s*On\s/i.test(line) && [1, 2, 3].find((length) => {
-      const attribution = lines.slice(i, i + length).join(" ");
+    const attributionLines = /^\s*On\s/i.test(line) && (/\bwrote:\s*$/i.test(line) ? [1] : [2]).find((length) => {
+      const parts = lines.slice(i, i + length);
+      if (parts.length !== length || parts.some((part) => /^\s*>/.test(part))) return false;
+      const attribution = parts.join(" ");
       return ATTRIBUTION.test(attribution) && ATTRIBUTION_DETAIL.test(attribution);
     });
     if (attributionLines) {

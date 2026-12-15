@@ -72,6 +72,13 @@ test("keeps authored prose that resembles an email attribution", () => {
   assert.equal(stripSentBody(text), text);
 });
 
+test("does not join an authored line to a quoted attribution", () => {
+  assert.equal(
+    stripSentBody("On balance, Tuesday works.\n> On May 5, 2026, Alex wrote:\n> Is Tuesday free?"),
+    "On balance, Tuesday works.",
+  );
+});
+
 test("unescapes exactly one MBOX marker without losing the authored From line", async () => {
   const source = "From me@example.com Sat Jan 1 12:00:00 2025\r\nFrom: me@example.com\r\n\r\n>From my side, Tuesday works.\r\n>>From a literal line.\r\n> a real quote\r\nSee you.";
   for (const input of [source, new TextEncoder().encode(source)]) {
