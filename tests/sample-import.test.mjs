@@ -36,6 +36,14 @@ test("an authored paste with trailing Outlook quote headers is not raw mail", ()
   assert.equal(hasLeadingMailHeaders("Subject: Meeting\nFrom: Me <me@example.test>\n\nFriday works."), true);
 });
 
+test("a folded leading From header still routes through raw-mail sender filtering", async () => {
+  const text = "From:\r\n Other <other@example.test>\r\nTo: Me <me@example.test>\r\nSubject: Hi\r\n\r\nA message from Other.";
+  assert.equal(hasLeadingMailHeaders(text), true);
+  assert.equal(hasLeadingMailHeaders("My reply.\r\n\r\n" + text), false);
+  assert.deepEqual(await parseSentMail(text, senderAddresses("me@example.test")), []);
+  assert.equal((await parseSentMail(text, senderAddresses("other@example.test")))[0].content, "A message from Other.");
+});
+
 test("URL article extraction includes nested quote and list prose exactly once", () => {
   const block = (textContent, parent) => ({
     textContent,
