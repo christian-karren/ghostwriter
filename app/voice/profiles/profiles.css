@@ -14,7 +14,8 @@
 .profiles-crumb { margin-bottom: 24px; font-size: 12px; color: var(--muted); }
 .profiles-crumb a:hover, .profiles-name:hover { text-decoration: underline; text-underline-offset: .2em; }
 .profiles-heading, .profiles-row, .profiles-preference-header { justify-content: space-between; }
-.profiles-heading { margin-bottom: 25px; }
+.profiles-heading { margin-bottom: 25px; flex-wrap: wrap; }
+.profiles-actions { flex-wrap: wrap; }
 .profiles-heading h1 {
   font: 400 clamp(28px, 4vw, 44px)/1.15 var(--font-serif), Georgia, serif;
   letter-spacing: -.035em;
