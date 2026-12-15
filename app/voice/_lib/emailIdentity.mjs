@@ -1,0 +1,92 @@
+const GREETING = /^(hi|hey|hello|dear)(?:[ \t]+([^\n,!]{1,50}))?([,!])?$/i;
+const CLOSE = /^(?:thanks(?: again)?|thank you|best(?: regards| wishes)?|kind regards|regards|cheers|sincerely|take care|talk soon|warmly|respectfully)(?:[,!])?$/i;
+const NAME = /^\p{Lu}[\p{L}'’.-]{1,24}(?:[ \t]+\p{Lu}[\p{L}'’.-]{1,24})?$/u;
+const NOT_NAME = /^(?:yes|no|ok(?:ay)?|perfect|great|agreed|absolutely|hello|hi|hey|thanks|thank you|all good|sounds good|i|monday|tuesday|wednesday|thursday|friday|saturday|sunday)$/i;
+const SLOT = /^(?:(?:your|my|their|our|the|client(?:['’]s)?|recipient(?:['’]s)?|sender(?:['’]s)?|customer(?:['’]s)?)\s+)*(?:name|first name|last name|full name|recipient|sender|client|customer|company(?: name)?|organization(?: name)?|business(?: name)?|job title|position|title|location|date|time|date\s*\/\s*time|contact(?: info)?|phone(?: number)?|e-?mail(?: address)?|website|link|url|address|signature|salutation|greeting|subject|topic|product(?: name)?|amount|number|detail[s]?|reason|specifics|tbd|placeholder)$/i;
+const PLACEHOLDER = /\[([^\[\]\n]+)\](?!\(|\[|:)|<([^<>\n]+)>|\{\{([^{}\n]+)\}\}|\{([^{}\n]+)\}/g;
+export const NO_PLACEHOLDERS = "Never output placeholder fields (for example [Your Name], [Company], [Date], or [insert details]). Omit missing information or write around it. Do not copy placeholders from the examples.";
+
+/** @param {string} text */
+export function stripDraftPlaceholders(text) {
+  const cleaned = text.split("\n").map((line) => {
+    const next = line.replace(PLACEHOLDER, (match, square, angle, template, brace) => {
+      const label = String(square ?? angle ?? template ?? brace).replace(/[_-]/g, " ").trim();
+      return template || SLOT.test(label) || /^(?:insert|enter|fill in|add)\s+\S/i.test(label) ? "" : match;
+    });
+    return next === line ? line : next.replace(/[ \t]+(?=[,.;:!?])/g, "").trimEnd();
+  }).join("\n");
+  return cleaned === text ? text : cleaned.replace(/\n{3,}/g, "\n\n").trim();
+}
+
+/** @param {string} line */
+const isName = (line) => NAME.test(line) && !NOT_NAME.test(line) && !CLOSE.test(line);
+
+/** @param {string} text */
+function closingLines(text) {
+  const lines = text.trimEnd().split(/\r?\n/);
+  const last = lines.at(-1)?.trim() ?? "";
+  const previous = lines.at(-2)?.trim() ?? "";
+  if (lines.length > 1 && isName(last) && (CLOSE.test(previous) || !previous)) {
+    return { body: lines.slice(0, CLOSE.test(previous) ? -2 : -1).join("\n"), close: CLOSE.test(previous) ? previous : "", name: last };
+  }
+  if (lines.length > 1 && CLOSE.test(last) && (!previous || /[,!]$/.test(last))) {
+    return { body: lines.slice(0, -1).join("\n"), close: last, name: "" };
+  }
+  return { body: text, close: "", name: "" };
+}
+
+/** @template T @param {T[]} values */
+function preferred(values) {
+  const counts = new Map();
+  for (const value of values) counts.set(value, (counts.get(value) ?? 0) + 1);
+  return [...counts].sort((a, b) => b[1] - a[1])[0];
+}
+
+/** @param {{voiceId?: string, format?: string, kind?: string, content: string}[]} samples @param {string} voiceId */
+export function inferEmailIdentity(samples, voiceId) {
+  const own = [...new Set(samples.filter((s) => (s.voiceId ?? "self") === voiceId &&
+    (s.format === "email" || (!s.format && s.kind === "sent"))).map((s) => s.content.trim()).filter(Boolean))];
+  const greetings = own.flatMap((text) => {
+    const first = text.split(/\r?\n/, 1)[0].trim();
+    const match = GREETING.exec(first);
+    if (!match || (match[2] && stripDraftPlaceholders(match[2]) !== match[2])) return [];
+    return [{ word: match[1], punctuation: match[3] ?? "", bare: !match[2] }];
+  });
+  const chosen = preferred(greetings.map(({ word }) => word.toLowerCase()))?.[0];
+  const matching = greetings.filter(({ word }) => word.toLowerCase() === chosen);
+  const greeting = matching.length && greetings.length * 2 >= own.length ? {
+    word: matching[0].word, punctuation: preferred(matching.map(({ punctuation }) => punctuation))?.[0] ?? "",
+    bare: matching.filter((entry) => entry.bare).length * 2 >= matching.length,
+  } : undefined;
+  const endings = own.map(closingLines);
+  const matchingName = preferred(endings.filter(({ name }) => name).map(({ name }) => name));
+  const name = matchingName && (matchingName[1] >= 2 || endings.some((entry) => entry.name === matchingName[0] && entry.close))
+    ? matchingName[0] : "";
+  const close = preferred(endings.filter((entry) => entry.name === name).map((entry) => entry.close))?.[0] ?? "";
+  return { greeting, signature: [close, name].filter(Boolean).join("\n") };
+}
+
+/** @param {ReturnType<typeof inferEmailIdentity>} identity */
+export function emailIdentityInstruction({ greeting, signature }) {
+  return [
+    greeting ? `Use the selected voice's greeting register: ${JSON.stringify(greeting.word + greeting.punctuation)}. ${greeting.bare ? "A bare greeting is acceptable." : "Use it only with a recipient name explicitly supplied for this email."}` : "Start directly, without a greeting.",
+    signature ? `Use only this exact sign-off from the selected voice: ${JSON.stringify(signature)}.` : "Omit the sign-off and sender name.",
+    "Never infer a recipient name from the writing examples or invent an identity.",
+  ].join(" ");
+}
+
+/** @param {string} text @param {ReturnType<typeof inferEmailIdentity>} identity @param {string} [userInput] */
+export function applyEmailIdentity(text, { greeting, signature }, userInput = "") {
+  const lines = text.split(/\r?\n/);
+  const match = GREETING.exec(lines[0]?.trim() ?? "");
+  if (match) {
+    lines.shift();
+    const name = match[2]?.trim();
+    const supplied = name && new RegExp(`(?<![\\p{L}\\p{N}])${name.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\\p{L}\\p{N}])`, "iu").test(userInput);
+    if (greeting && (supplied || greeting.bare)) {
+      lines.unshift(greeting.word + (supplied ? " " + name : "") + greeting.punctuation);
+    }
+  }
+  const body = closingLines(lines.join("\n").trim()).body.trim();
+  return body && signature ? body + "\n\n" + signature : body;
+}
