@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { draftingGuidance, hasCurrentSources } from "../app/voice/_lib/correctionMemory.mjs";
+import { draftingGuidance, hasCurrentSources, resolveCorrectionsDigest } from "../app/voice/_lib/correctionMemory.mjs";
+import { loadCorrections } from "../app/voice/_lib/backends/tauri.ts";
 import { scopedSystemPrompt } from "../app/voice/_lib/scopedVoice.mjs";
 
 const correction = {
@@ -40,4 +41,22 @@ test("old studio lessons fill in when no shared digest has been saved", () => {
   assert.doesNotMatch(prompt(log, {...scope, voiceId: "author:other"}), /Open with the tradeoff/);
   assert.doesNotMatch(prompt({...log, digestUserEdited: true}, scope), /Open with the tradeoff/);
   assert.match(prompt({...log, digest: "Saved shared digest."}, scope), /Saved shared digest/);
+});
+
+test("deleting one digest source retains live general lessons without exposing scoped lessons", async (t) => {
+  const kept = { ...correction, id: "keep", format: undefined, lessons: ["Use short headings."] };
+  const log = [kept, correction, { ...kept, id: "external", voiceId: "author:other", lessons: ["External lesson."] }];
+  const digest = { markdown: "Use short headings. Avoid lists.", sourceCorrectionIds: ["keep", "deleted"] };
+  const invoke = t.mock.fn(async (command) => command === "list_corrections" ? log : {
+    exists: true, userEdited: false, markdown: digest.markdown, meta: { sourceCorrectionIds: digest.sourceCorrectionIds },
+  });
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } };
+  t.after(() => { delete globalThis.window; });
+  const loaded = await loadCorrections();
+  assert.equal(loaded.digest, "- Use short headings.");
+  assert.equal(invoke.mock.callCount(), 2);
+  assert.equal(resolveCorrectionsDigest(log, digest), loaded.digest);
+  assert.equal(resolveCorrectionsDigest([], digest), "");
+  assert.equal(resolveCorrectionsDigest(log, { ...digest, sourceCorrectionIds: ["keep"] }), digest.markdown);
+  assert.equal(resolveCorrectionsDigest(log, { ...digest, userEdited: true, markdown: "" }), "");
 });

@@ -5,6 +5,19 @@ export function hasCurrentSources(corrections, sourceIds) {
 }
 
 /**
+ * @param {{id: string, voiceId?: string, format?: string, lessons: string[]}[]} corrections
+ * @param {{markdown: string, sourceCorrectionIds: string[], userEdited?: boolean}} digest
+ */
+export function resolveCorrectionsDigest(corrections, digest) {
+  if (digest.userEdited || hasCurrentSources(corrections, digest.sourceCorrectionIds)) return digest.markdown;
+  const lessons = corrections
+    .filter((c) => !c.format && (c.voiceId ?? "self") === "self")
+    .slice(0, 25)
+    .flatMap((c) => c.lessons.map((lesson) => lesson.trim()).filter(Boolean));
+  return [...new Set(lessons)].map((lesson) => `- ${lesson}`).join("\n");
+}
+
+/**
  * @param {{corrections: {id: string, voiceId?: string, format?: string, draft: string, rewrite: string, lessons: string[]}[], digest: string, digestUserEdited?: boolean}} log
  * @param {{voiceId: string, format: string, heldOut?: string}} scope
  */
