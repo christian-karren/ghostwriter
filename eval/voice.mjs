@@ -9,6 +9,7 @@ import { buildScopedProfile, FORMATS, sampleFormat, scopedSystemPrompt } from ".
 import { styleDistance } from "./stylometry.mjs";
 import { generateWithVoiceRetry, voicePatternRates } from "../app/voice/_lib/voiceRetry.mjs";
 import { buildStyleSpec, compileStyleSpec, styleSpecFeedback } from "../app/voice/_lib/styleSpec.mjs";
+import { comparisonPrompt, expandHoldout, pairedFooling } from "./style-comparison.mjs";
 
 const seed = "ghostwriter-phase-c-1";
 const m1Commit = "c9cdee1a9d7674341aa4f32d2336ff61dc4ce17a";
@@ -21,7 +22,10 @@ const manifestPath = args.find((arg) => !arg.startsWith("--"));
 if (!manifestPath) throw new Error("Usage: node eval/voice.mjs <manifest.json> [--dry-run]");
 const path = resolve(manifestPath);
 const manifest = JSON.parse(readFileSync(path, "utf8"));
-const { voiceId, samples, cases } = manifest;
+const { voiceId, samples } = manifest;
+const expanded = args.includes("--expanded-ben");
+const cases = expanded ? expandHoldout(manifest, (slug) =>
+  JSON.parse(readFileSync(join(dirname(path), `${slug}.json`), "utf8"))) : manifest.cases;
 if (!voiceId || !samples?.length || !cases?.length) throw new Error("Manifest needs voiceId, samples and cases.");
 const normalized = (text) => text.toLowerCase().trim().replace(/\s+/g, " ");
 for (const item of cases) {
@@ -33,11 +37,16 @@ for (const item of cases) {
   }
 }
 console.log(`${voiceId}: ${samples.length} training pieces; ${cases.length} held-out cases`);
+if (expanded) console.log(`${cases.filter((item) => item.fresh).length} new excerpts; ${new Set(cases.map((item) => item.source)).size} held-out articles`);
 if (args.includes("--dry-run")) process.exit(0);
 
 const key = process.env.OPENAI_API_KEY;
 if (!key) throw new Error("Set OPENAI_API_KEY before running a paid evaluation.");
 const ledger = process.env.GW_M1_USAGE_FILE || join(dirname(path), ".ghostwriter-m1-usage.json");
+const expandedCap = Number(process.env.GW_EXPANDED_MAX_SPEND_USD);
+if (expanded && !(Number.isFinite(expandedCap) && expandedCap > 0)) {
+  throw new Error("Set GW_EXPANDED_MAX_SPEND_USD to the cumulative ledger cap before running the expanded comparison.");
+}
 const lock = `${ledger}.lock`;
 const fd = openSync(lock, "wx", 0o600);
 const phaseD = args.includes("--phase-d");
@@ -49,7 +58,7 @@ let input = 0;
 let output = 0;
 let calls = 0;
 try {
-  const budget = createBudget({ dailyRequests: 500, dailyTokens: 2_000_000, maxSpend: styleComparison ? 2.50 : phaseBaseline + (phaseD ? 0.35 : 0.5), rates: DEFAULT_RATES, path: ledger });
+  const budget = createBudget({ dailyRequests: 500, dailyTokens: 2_000_000, maxSpend: expanded ? expandedCap : styleComparison ? 2.50 : phaseBaseline + (phaseD ? 0.35 : 0.5), rates: DEFAULT_RATES, path: ledger });
   const mini = createOpenAI({ key });
   const strong = createOpenAI({ key, model: "gpt-4.1" });
   async function generate(request, strongProfile = false) {
@@ -67,7 +76,7 @@ try {
     return response;
   }
 
-  if (styleComparison) await compareStyleSpecs();
+  if (styleComparison || expanded) await compareStyleSpecs();
   else {
   const baselineOnly = args.includes("--baseline-only");
   const strongProfile = !baselineOnly && args.includes("--strong-profile");
@@ -158,7 +167,8 @@ try {
     const profile = await buildScopedProfile(samples, generate);
     const specs = {};
     const rows = {};
-    const labels = ["retrieval", "metrics-only", "spec", "spec+checker"];
+    const labels = expanded ? ["retrieval", "retrieval+spec", "spec-only"] : ["retrieval", "metrics-only", "spec", "spec+checker"];
+    const paired = [];
     for (const format of new Set(cases.map((item) => item.format))) {
       const pool = samples.filter((s) => sampleFormat(s) === format);
       const evidence = voicePatternRates(pool.map((s) => s.content));
@@ -172,15 +182,17 @@ try {
         const references = [...pool].sort((a, b) => order(item.id + a.source).localeCompare(order(item.id + b.source)))
           .slice(0, 3).map(({ content }) => excerpt(content, 165));
         let initial;
+        const fooledByArm = {};
         for (const label of labels) {
           const styleSpec = label === "retrieval" ? undefined : label === "metrics-only" ? { ...spec, rules: [], avoid: [] } : spec;
-          const systemPrompt = scopedSystemPrompt({ format, samples: pool, query: item.brief, core: profile.core,
-            formatProfile: styleSpec ? undefined : profile.formats[format]?.text, styleSpec: compileStyleSpec(styleSpec) });
+          const options = { format, samples: pool, query: item.brief, core: profile.core };
+          const systemPrompt = expanded ? comparisonPrompt({ ...options, formatProfile: profile.formats[format]?.text }, label, spec) :
+            scopedSystemPrompt({ ...options, formatProfile: styleSpec ? undefined : profile.formats[format]?.text, styleSpec: compileStyleSpec(styleSpec) });
           const request = { systemPrompt, messages: [{ role: "user", content: brief }], temperature: .7, maxOutputTokens: 650 };
           const before = runCost;
           let result;
           let reused = 0;
-          if (label === "retrieval") {
+          if (label === "retrieval" || (expanded && label === "retrieval+spec")) {
             result = await generateWithVoiceRetry(request, generate, evidence);
           } else if (label === "spec+checker") {
             reused = initial.cost;
@@ -210,12 +222,19 @@ try {
           if (label === "spec") initial.verdict = verdict;
           const bucket = rows[`${format}/${label}`] ??= { n: 0, fooled: 0, unsure: 0, sentence: 0, punctuation: 0, functionWords: 0, cost: 0, changed: 0 };
           bucket.n++;
-          bucket.fooled += Number(verdict === (realFirst ? "B" : "A"));
+          fooledByArm[label] = verdict === (realFirst ? "B" : "A");
+          bucket.fooled += Number(fooledByArm[label]);
           bucket.unsure += Number(verdict === "UNSURE");
           bucket.changed += Number(label === "spec+checker" && result !== initial.result);
           bucket.cost += cost;
           for (const [key, value] of Object.entries(styleDistance(draft, real))) bucket[key] += value;
         }
+        if (expanded) paired.push({ source: item.source, fresh: item.fresh, baseline: fooledByArm.retrieval, candidate: fooledByArm["retrieval+spec"] });
+      }
+    }
+    if (expanded) {
+      for (const [label, items] of [["all", paired], ["new only", paired.filter((item) => item.fresh)]]) {
+        console.log(`Paired fooling, ${label}: ${JSON.stringify(pairedFooling(items))}`);
       }
     }
     for (const [label, row] of Object.entries(rows)) {
