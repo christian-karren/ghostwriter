@@ -204,6 +204,7 @@ function SourceEditor({ id }: { id: string }) {
 
 function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sources: SampleMeta[]; selectDocument: (id?: string) => void }) {
   const { profile, corrections, refreshCorrections } = useData();
+  const { setMemoryOpen } = useStudio();
   const [format, setFormat] = useState<WritingFormat>(FORMATS.find((key) => sources.some((source) => sampleFormat(source) === key)) ?? "email");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -243,6 +244,7 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
     </div>
     {personal ? <div className="profiles-evidence">
       <h2>Personal preferences</h2>
+      <button className="profiles-button profiles-quiet" onClick={() => setMemoryOpen(true)}>Edit shared guidance</button>
       {profile?.userEdited && profile.profile && <details><summary>Hand-edited voice guidance</summary><p className="profiles-prose">{profile.profile}</p></details>}
       {corrections.digest && <details><summary>Shared writing guidance</summary><p className="profiles-prose">{corrections.digest}</p></details>}
       {preferences.length ? <ul className="profiles-list">{preferences.map((entry) => <li className="profiles-preference" key={entry.id}>
