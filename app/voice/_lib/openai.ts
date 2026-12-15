@@ -1,5 +1,7 @@
 "use client";
 
+import { invoke, isTauri } from "@tauri-apps/api/core";
+
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
 
@@ -30,6 +32,14 @@ function deviceId() {
 }
 
 export async function generateText({ operation = "draft", ...request }: GenerateOptions): Promise<GenerateResult> {
+  if (isTauri()) {
+    try {
+      return await invoke<GenerateResult>("generate_text", { input: request });
+    } catch (error) {
+      throw new Error(typeof error === "string" ? error : "Ghostwriter could not complete this request.");
+    }
+  }
+
   const headers: Record<string, string> = { "Content-Type": "application/json" };
   const device = deviceId();
   if (device) headers["X-Ghostwriter-Device"] = device;
