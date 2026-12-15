@@ -145,3 +145,10 @@ test("identity normalization never fills an omitted component in an explicit end
   assert.equal(applyEmailIdentity(nameOnly, identity, "Sign off with Riley only."), nameOnly);
   assert.equal(applyEmailIdentity("Tuesday works.\n\nBest,", identity, "Reply without adding my name."), "Tuesday works.\n\nBest,");
 });
+
+test("identity values can precede their greeting or signature instruction", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nRiley" }], "self");
+  const draft = "Dear Taylor,\n\nTuesday works.\n\nCheers,\nAlex";
+  assert.equal(applyEmailIdentity(draft, identity, "Use ‘Dear Taylor,’ as the greeting. Use ‘Cheers, Alex’ as the sign-off."), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Do not use ‘Dear Taylor,’ as the greeting. Do not use ‘Cheers, Alex’ as the signature."), "Hey Taylor!\n\nTuesday works.\n\nBest,\nRiley");
+});

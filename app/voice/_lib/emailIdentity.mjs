@@ -124,8 +124,15 @@ function requestedIdentity(value, instruction, kind) {
     ? "(?:(?:start|begin|open)(?: the (?:email|message|reply))?(?: with)?|(?:use|keep)(?: the| my)? greeting(?: as| of)?|greeting)"
     : "(?:sign(?:[ -]?off)?(?: it| the (?:email|message|reply))?(?: as| with)?|(?:end|finish|close)(?: it| the (?:email|message|reply))? with|(?:use|keep)(?: the| my)? (?:signature|closing)(?: as| of)?|signature|my (?:full )?name(?: is)?)";
   const input = normalize(instruction);
-  const match = new RegExp(`\\b${command}[ :=]*['’]?${part}(?=$|[\\s.!?;:'’])`, "iu").exec(input);
-  return Boolean(match && !/(?:\bdo not|\bdon['’]t|\bnever|\bavoid)\s*$/i.test(input.slice(0, match.index)));
+  const label = kind === "greeting" ? "greeting|salutation|opening" : "signature|sign[- ]?off|closing|sender(?: name)?";
+  const patterns = [
+    `\\b${command}[ :=]*['’]?${part}(?=$|[\\s.!?;:'’])`,
+    `\\b(?:use|keep)\\s+['’]?${part}\\s*['’]?\\s+as (?:the |my )?(?:${label})\\b`,
+  ];
+  return patterns.some((pattern) => {
+    const match = new RegExp(pattern, "iu").exec(input);
+    return Boolean(match && !/(?:\bdo not|\bdon['’]t|\bnever|\bavoid)\s*$/i.test(input.slice(0, match.index)));
+  });
 }
 
 /** @param {string} text @param {ReturnType<typeof inferEmailIdentity>} identity @param {string} [userInput] @param {string} [instruction] */
