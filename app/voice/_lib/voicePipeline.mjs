@@ -58,6 +58,6 @@ export async function draftReply({ incoming, systemPrompt, temperature }, genera
     ...request,
     operation: "rewrite",
     userPrompt: `${userPrompt}\n\nDraft to edit:\n${initial.text}\n\nRemove or rewrite these patterns in the writer's natural voice: ${JSON.stringify(flagged)}. Preserve the draft's facts and intent. Output just the reply.`,
-  });
-  return { text: revision.text, flagged };
+  }).catch(() => null);
+  return { text: revision?.text ?? initial.text, flagged };
 }

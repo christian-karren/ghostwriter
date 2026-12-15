@@ -64,3 +64,11 @@ test("blind comparisons can put the real answer on either side and record uncert
   assert.deepEqual(results.map(fooled), [false, true, true]);
   assert.equal(foolRate(results), 67);
 });
+
+test("rewrite quota failure preserves the initial draft and its flags", async () => {
+  const result = await draftReply({ incoming: "Hi", systemPrompt: "Reply", temperature: 0.5 }, async ({ operation }) => {
+    if (operation === "rewrite") throw new Error("429: Your daily Ghostwriter limit has been reached.");
+    return { text: "I wanted to reach out." };
+  });
+  assert.deepEqual(result, { text: "I wanted to reach out.", flagged: ["I wanted to reach out"] });
+});
