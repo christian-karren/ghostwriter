@@ -8,6 +8,7 @@ import { useStudio } from "./StudioProvider";
 import { useData } from "../_lib/DataProvider";
 import { readGeneration } from "../_lib/storage";
 import { newDraft } from "../_lib/studioState";
+import { detectFormat } from "../_lib/sampleImport.mjs";
 
 export function StudioSidebar() {
   const studio = useStudio();
@@ -29,7 +30,7 @@ export function StudioSidebar() {
       studio.change((s) => {
         const existing = s.drafts.find((d) => d.id === `archive-${id}`);
         if (existing) return { ...s, activeId: existing.id };
-        const draft = { ...newDraft(), id: `archive-${id}`, title: old.request.slice(0, 65),
+        const draft = { ...newDraft(detectFormat(old.finalText)), id: `archive-${id}`, title: old.request.slice(0, 65),
           canvas: old.finalText, baseline: old.finalText, turns: [{ role: "user" as const, content: old.request }],
           context: old.source ? [{ id: "archive", name: "Original context", text: old.source }] : [] };
         return { ...s, activeId: draft.id, drafts: [draft, ...s.drafts] };

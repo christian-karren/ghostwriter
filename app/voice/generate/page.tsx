@@ -123,6 +123,10 @@ export default function WritingStudio() {
   const failed = state?.jobs.filter((j) => j.status === "failed").length ?? 0;
   const selectedText = selection ? draft.canvas.slice(selection.start, selection.end) : "";
   const hasDraft = !!draft.canvas.trim();
+  // Old history had no format metadata. Let the writer correct its inference
+  // before editing/revising, without changing the scope of an edited draft.
+  const canClassifyArchive = draft.id.startsWith("archive-") && draft.turns.length === 1 &&
+    draft.canvas === draft.baseline && draft.segments.length === 0 && !draft.suggestion;
   const sampleCount = samples.filter((s) => (s.voiceId ?? "self") === draft.voiceId && (!s.format || s.format === draft.format)).length;
 
   return <div className={`studio-workspace ${focus ? "studio-focus" : ""}`}>
@@ -132,7 +136,7 @@ export default function WritingStudio() {
       <header className="studio-chat-header"><p className="studio-overline">A little context. Your own voice.</p><h1 id="conversation-title">What are we writing?</h1>
         <p>Rough thoughts in. Something that sounds like you out.</p></header>
       <div className="studio-format-row">
-        <label>Format<select aria-label="Writing format" value={draft.format} disabled={hasDraft || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, format: e.target.value as WritingFormat }))}>
+        <label>Format<select aria-label="Writing format" value={draft.format} disabled={(hasDraft && !canClassifyArchive) || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, format: e.target.value as WritingFormat }))}>
           {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
         <label>Voice<select aria-label="Writing voice" value={draft.voiceId} disabled={hasDraft || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, voiceId: e.target.value }))}>
           {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
