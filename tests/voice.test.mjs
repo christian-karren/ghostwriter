@@ -54,6 +54,14 @@ test("saved messages do not take up slots in the 30-message import cap", async (
   assert.deepEqual(results.map(({ content }) => content), ["New reply"]);
 });
 
+test("removes quoted lines and attribution without losing inline or bottom-posted text", () => {
+  assert.equal(
+    stripSentBody("Top\nOn Monday, Other\nwrote:\n> first question\nMy answer\n>> second question\nAnother answer"),
+    "Top\nMy answer\nAnother answer",
+  );
+  assert.equal(stripSentBody("On Monday, Other wrote:\n> What time?\nTuesday works."), "Tuesday works.");
+});
+
 test("flags phrase spans, em dashes and stock triplets without partial-word matches", () => {
   assert.deepEqual(
     flaggedPhrases("I hope this finds you well. Please don’t hesitate to delve into it — clear, concise, and actionable. Let's circle back."),
