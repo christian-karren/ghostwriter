@@ -45,6 +45,15 @@ test("preserves raw non-UTF-8 MIME bytes in EML and MBOX imports", async () => {
   }
 });
 
+test("saved messages do not take up slots in the 30-message import cap", async () => {
+  const saved = Array.from({ length: 30 }, (_, index) => `Reply ${index}`);
+  const source = [...saved, "New reply"].map((content) =>
+    `From me@example.com Sat Jan 1 12:00:00 2025\nFrom: me@example.com\n\n${content}\n`,
+  ).join("");
+  const results = await parseSentMail(source, senderAddresses("me@example.com"), { existing: new Set(saved) });
+  assert.deepEqual(results.map(({ content }) => content), ["New reply"]);
+});
+
 test("flags phrase spans, em dashes and stock triplets without partial-word matches", () => {
   assert.deepEqual(
     flaggedPhrases("I hope this finds you well. Please don’t hesitate to delve into it — clear, concise, and actionable. Let's circle back."),
