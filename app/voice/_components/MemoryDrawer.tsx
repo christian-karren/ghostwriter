@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { useData } from "../_lib/DataProvider";
-import { saveCorrectionsDigest, deleteCorrection } from "../_lib/storage";
+import { saveCorrectionsDigest, deleteCorrection, loadCorrections } from "../_lib/storage";
 import { useStudio } from "./StudioProvider";
 
 export function MemoryDrawer() {
@@ -11,11 +11,12 @@ export function MemoryDrawer() {
   const { samples, profile, corrections, refreshCorrections } = useData();
   const ref = useRef<HTMLDialogElement>(null);
   const [digest, setDigest] = useState("");
+  const guidanceBaseline = useRef("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
   useEffect(() => {
-    if (memoryOpen) { setDigest(corrections.digest); ref.current?.showModal(); }
+    if (memoryOpen) { guidanceBaseline.current = corrections.digest; setDigest(corrections.digest); ref.current?.showModal(); }
     else ref.current?.close();
     // Opening takes a snapshot; background learning must not overwrite an in-progress edit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -25,14 +26,27 @@ export function MemoryDrawer() {
     setBusy(true); setError("");
     try {
       await saveCorrectionsDigest({ markdown: digest, sourceCorrectionIds: corrections.corrections.filter((c) => !c.format).map((c) => c.id), force: true });
+      guidanceBaseline.current = digest;
       await refreshCorrections();
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   }
 
   async function forget(id: string) {
+    if (digest !== guidanceBaseline.current) {
+      setError("Save or discard your guidance changes before forgetting lessons.");
+      return;
+    }
     setBusy(true); setError("");
-    try { await deleteCorrection(id); await refreshCorrections(); }
+    try {
+      await deleteCorrection(id);
+      const latest = await loadCorrections();
+      // Forget is an explicit memory change. Refresh the untouched editor too,
+      // so saving it later cannot resurrect guidance derived from deleted rules.
+      guidanceBaseline.current = latest.digest;
+      setDigest(latest.digest);
+      await refreshCorrections();
+    }
     catch (error) { setError(error instanceof Error ? error.message : String(error)); }
     finally { setBusy(false); }
   }
@@ -64,6 +78,9 @@ export function MemoryDrawer() {
       <section><h3>General guidance</h3><p>Hand-edit your shared writing guidance. Automatic learning won’t overwrite it.</p>
         <textarea aria-label="Editable writing guidance" value={digest} onChange={(e) => setDigest(e.target.value)} rows={7} placeholder="What should Ghostwriter always remember about your writing?" />
         <button className="studio-button" onClick={() => void saveDigest()} disabled={busy || !!learningId}>{busy ? "Saving…" : "Save guidance"}</button>
+        {digest !== guidanceBaseline.current && <button className="studio-button" disabled={busy || !!learningId} onClick={() => {
+          guidanceBaseline.current = corrections.digest; setDigest(corrections.digest); setError("");
+        }}>Discard guidance changes</button>}
       </section>
       {error && <p role="alert" className="studio-error">{error}</p>}
     </div>
