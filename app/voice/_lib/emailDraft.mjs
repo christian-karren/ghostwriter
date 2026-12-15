@@ -32,13 +32,13 @@ function containsQuote(/** @type {string} */ request, /** @type {string} */ quot
   while (index !== -1) {
     const before = text.slice(0, index);
     const after = text.slice(index + literal.length);
-    const possessive = /^'s(?=$|[^\p{L}\p{M}\p{N}])/iu.test(after);
-    const insideCompound = /[\p{L}\p{M}\p{N}]['\u2010\u2011-]$/u.test(before) ||
-      (!possessive && /^['\u2010\u2011-][\p{L}\p{M}\p{N}]/u.test(after));
+    const possessive = /^'s(?=$|[^\p{ID_Continue}])/iu.test(after);
+    const insideCompound = /\p{ID_Continue}['\u2010\u2011-]$/u.test(before) ||
+      (!possessive && /^['\u2010\u2011-]\p{ID_Continue}/u.test(after));
     // ICU can keep punctuation labels (To:Anne) in one segment; explicit
-    // delimiters remain valid boundaries, except the compound joiners above.
-    const startsWord = boundaries.has(index) || !/[\p{L}\p{M}\p{N}]$/u.test(before);
-    const endsWord = boundaries.has(index + literal.length) || !/^[\p{L}\p{M}\p{N}]/u.test(after) || possessive;
+    // delimiters remain valid, not identifier continuations like Catalan ·.
+    const startsWord = boundaries.has(index) || !/\p{ID_Continue}$/u.test(before);
+    const endsWord = boundaries.has(index + literal.length) || !/^\p{ID_Continue}/u.test(after) || possessive;
     if (!insideCompound && startsWord && endsWord) return true;
     index = text.indexOf(literal, index + 1);
   }

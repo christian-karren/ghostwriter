@@ -59,15 +59,18 @@ test("possessive recipients remain literal names without admitting name substrin
   assert.throws(() => renderStructuredEmail(response, identity, "Reply to McTaylor. Use Dear."), /identity not supported/);
 });
 
-test("literal evidence follows non-spaced words without splitting hyphenated names", () => {
+test("literal evidence follows non-spaced words without splitting compound names", () => {
   const identity = inferEmailIdentity([], "self");
   const japanese = email({ recipient: part("田中"), greetingPunctuation: "" });
   assert.equal(renderStructuredEmail(JSON.stringify(japanese), identity, "田中さんに返信してください"), "田中\n\nTuesday works.");
-  for (const name of ["Anne-Marie", "Anne‐Marie", "Anne‑Marie"]) {
+  for (const [name, fragments] of [
+    ["Anne-Marie", ["Anne", "Marie"]], ["Anne‐Marie", ["Anne", "Marie"]],
+    ["Anne‑Marie", ["Anne", "Marie"]], ["Gal·la", ["Gal", "la"]],
+    ["Riley_Chen", ["Riley", "Chen"]],
+  ]) {
     const complete = email({ sender: part(name) });
     assert.equal(renderStructuredEmail(JSON.stringify(complete), identity, `Sign as ${name}.`), `Tuesday works.\n\n${name}`);
-    assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender: part("Anne") })), identity, `Sign as ${name}.`), /identity not supported/);
-    assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender: part("Marie") })), identity, `Sign as ${name}.`), /identity not supported/);
+    for (const fragment of fragments) assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender: part(fragment) })), identity, `Sign as ${name}.`), /identity not supported/);
   }
 });
 
