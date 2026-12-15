@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 
 import { createBudget, estimateUsage } from "./budget.mjs";
-import { createOpenAI, DEFAULT_MODEL, DEFAULT_RATES } from "./openai.mjs";
+import { createOpenAI, DEFAULT_MODEL, DEFAULT_RATES, OpenAIHttpError } from "./openai.mjs";
 
 const ROUTES = new Set(["/draft", "/profile", "/rewrite"]);
 const MAX_BODY_BYTES = 256 * 1024;
@@ -77,7 +77,16 @@ export function createProxy({ budget, generate, origins = DEFAULT_ORIGINS.split(
     try {
       const ticket = budget.reserve(identities(req), estimateUsage(request));
       if (ticket.error) return send(429, { error: ticket.error });
-      const { usage, ...result } = await generate(request);
+      let response;
+      try {
+        response = await generate(request);
+      } catch (error) {
+        if (error instanceof OpenAIHttpError && error.status >= 400 && error.status < 500 && error.status !== 408) {
+          ticket.settle({ input: 0, output: 0 });
+        }
+        throw error;
+      }
+      const { usage, ...result } = response;
       const { cost, total } = ticket.settle(usage);
       log(JSON.stringify({ route: req.url, model: result.model, ...usage, estimatedCost: cost, estimatedTotal: total }));
       if (!result.text) return send(502, { error: "OpenAI did not return a draft." });
