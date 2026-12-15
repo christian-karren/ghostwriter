@@ -106,3 +106,13 @@ test("draft output validates prose inside fences while preserving blog code", as
   assert.equal((await generateText({ systemPrompt: "System", userPrompt: "Write it", draftOutput: { format: "blog" } })).text, text);
   assert.equal(fetch.mock.callCount(), 5);
 });
+
+test("a placeholder in opening prose rejects the whole output without losing the sentence", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json({ ...result,
+    text: "Hi Taylor, I can send [Company] a note.\n\nTuesday works.",
+  }));
+  await assert.rejects(generateText({ systemPrompt: "System", userPrompt: "Reply to Taylor", draftOutput: {
+    format: "email", emailIdentity: { greeting: { word: "Hi", punctuation: ",", bare: false }, signature: "Riley" },
+  } }), /Draft contained placeholders/);
+  assert.equal(fetch.mock.callCount(), 1);
+});

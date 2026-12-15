@@ -13,7 +13,9 @@ export const NO_PLACEHOLDERS = "Never output placeholder fields (for example [Yo
 function greetingMatch(line) {
   const match = GREETING.exec(line);
   const recipient = match?.[2];
-  return match && (!recipient || hasDraftPlaceholder(recipient) || RECIPIENT.test(recipient)) ? match : null;
+  if (!match || !recipient) return match;
+  const [slot] = recipient.matchAll(PLACEHOLDER);
+  return RECIPIENT.test(recipient) || (slot?.[0] === recipient && hasDraftPlaceholder(recipient, false)) ? match : null;
 }
 
 /** @param {RegExpMatchArray} match */

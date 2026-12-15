@@ -108,3 +108,11 @@ test("learns and normalizes the source closing across blank lines before the nam
   assert.equal(applyEmailIdentity("Tuesday works.\n\nBest,\n\nAlex Morgan Jr.", identity), "Tuesday works.\n\nAll the best,\nRiley");
   assert.equal(applyEmailIdentity("Tuesday works.\n\nAll the best,\n\nRiley", identity), "Tuesday works.\n\nAll the best,\nRiley");
 });
+
+test("an opening sentence containing a placeholder is preserved for validation, not deleted as a greeting", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hi Jo,\n\nI’ll send it.\n\nBest,\nRiley" }], "self");
+  const body = "Hi Taylor, I can send [Company] a note.\n\nTuesday works.";
+  assert.equal(applyEmailIdentity(body, identity, "Reply to Taylor"), body);
+  assert.equal(hasDraftPlaceholder(body, false), true);
+  assert.equal(applyEmailIdentity("Hi [Recipient],\n\nTuesday works.", identity), "Tuesday works.");
+});
