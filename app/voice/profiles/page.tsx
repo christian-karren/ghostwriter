@@ -48,7 +48,9 @@ function Profiles() {
     voiceTab={params.get("tab") === "voice"} sources={samples.filter((s) => belongsTo(s, voiceId))} />;
   return <>
     <header className="profiles-heading"><div><h1>Voice profiles</h1>
-      <p>Manage the writing each voice draws from.</p></div></header>
+      <p>Manage the writing each voice draws from.</p></div>
+      <Link className="profiles-button" href={path + "?new=1"}>New author profile</Link>
+    </header>
     {voiceId && <p className="profiles-empty" role="status">That profile has no saved sources or could not be found.</p>}
     <ul className="profiles-list">
       {ids.map((id) => <li className="profiles-row" key={id}>
