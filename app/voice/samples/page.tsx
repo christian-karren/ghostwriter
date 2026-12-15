@@ -10,7 +10,7 @@ import {
 } from "../_lib/storage";
 import { useData } from "../_lib/DataProvider";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
-import { parseSentMail, senderAddresses, stripSentBody } from "../_lib/sentMail.mjs";
+import { isMbox, parseSentMail, senderAddresses, stripSentBody } from "../_lib/sentMail.mjs";
 import { formatRelativeTime } from "../_lib/time";
 import type { Sample } from "../_lib/types";
 import { countWords } from "../_lib/words";
@@ -110,7 +110,7 @@ export default function SamplesPage() {
       const raw = sentFile ? await sentFile.text() : pasted;
       const hasHeaders = /^[\w-]+:/i.test(raw) && /^From:\s*.+$/im.test(raw.split(/\r?\n\r?\n/, 1)[0]);
       const cleaned = stripSentBody(pasted);
-      const imported = sentFile || hasHeaders || /^From \S+ /m.test(pasted)
+      const imported = sentFile || hasHeaders || isMbox(pasted)
         ? await parseSentMail(raw, addresses)
         : cleaned ? [{ name: "Pasted sent reply", content: cleaned }] : [];
       if (!imported.length) throw new Error("No authored messages found. Check the sender address or paste your reply text.");
