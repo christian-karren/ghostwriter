@@ -14,7 +14,7 @@ import type {
   VoiceProfile,
 } from "../types";
 import { countWords } from "../words";
-import { hasCurrentSources } from "../correctionMemory.mjs";
+import { hasCurrentSources, resolveCorrectionsDigest } from "../correctionMemory.mjs";
 
 /*
  * Web storage backend. localStorage for small JSON state (settings, profile,
@@ -350,9 +350,10 @@ function loadCorrectionsLog(): StoredCorrections {
 
 export async function loadCorrections(): Promise<CorrectionsLog> {
   const store = loadCorrectionsLog();
+  const corrections = [...store.events].sort((a, b) => b.createdAt - a.createdAt);
   return {
-    corrections: [...store.events].sort((a, b) => b.createdAt - a.createdAt),
-    digest: store.digest.userEdited || hasCurrentSources(store.events, store.digest.sourceCorrectionIds) ? store.digest.markdown : "",
+    corrections,
+    digest: resolveCorrectionsDigest(corrections, store.digest),
     digestUpdatedAt: store.digest.generatedAt,
     digestUserEdited: store.digest.userEdited ?? false,
   };
