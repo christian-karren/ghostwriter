@@ -42,3 +42,12 @@ test("sent-mail cleanup retains an authored closing above an automated footer", 
   assert.doesNotMatch(content, /Title and phone/);
   assert.equal(inferEmailIdentity([{ kind: "sent", content }], "self").signature, "Best,\nRiley");
 });
+
+test("placeholder checks preserve code examples while still checking surrounding prose", () => {
+  for (const code of ["`const [name] = args`", "``const [name] = `args` ``", "```js\nconst [name] = args;\n```", "~~~js\nconst [name] = args;\n~~~", "const [name] = args;"]) {
+    assert.equal(hasDraftPlaceholder(code), false, code);
+    assert.equal(hasDraftPlaceholder(code + "\n\nContact [Your Name]."), true, code);
+  }
+  assert.equal(hasDraftPlaceholder("Use the [Company](https://example.test) link and [1] citation."), false);
+  assert.equal(hasDraftPlaceholder("Contact {{insert_name}}."), true);
+});
