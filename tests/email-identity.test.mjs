@@ -51,6 +51,14 @@ test("greeting components preserve requested names and equivalent Unicode typogr
   assert.match(renderStructuredEmail(JSON.stringify(response), identity, "Reply to Da\u0301n. Use Dear."), /^Dear Dán,/);
 });
 
+test("possessive recipients remain literal names without admitting name substrings", () => {
+  const identity = inferEmailIdentity([], "self");
+  const response = JSON.stringify(email({ salutation: part("Dear"), recipient: part("Taylor"), greetingPunctuation: "," }));
+  assert.equal(renderStructuredEmail(response, identity, "Reply to Taylor’s email. Use Dear."), "Dear Taylor,\n\nTuesday works.");
+  assert.equal(renderStructuredEmail(response, identity, "Reply to Taylor's email. Use Dear."), "Dear Taylor,\n\nTuesday works.");
+  assert.throws(() => renderStructuredEmail(response, identity, "Reply to McTaylor. Use Dear."), /identity not supported/);
+});
+
 test("unsupported names, attached-context quotes and invented profile values reject rather than rewrite", () => {
   const identity = inferEmailIdentity([{ kind: "sent", content: "Ready.\n\nBest,\nMorgan" }], "self");
   for (const sender of [part("Riley"), part("Riley", "profile"), part("Morgan Riley", "profile")]) {

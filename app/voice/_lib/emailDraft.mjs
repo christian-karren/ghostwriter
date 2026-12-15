@@ -26,7 +26,8 @@ function containsQuote(/** @type {string} */ request, /** @type {string} */ quot
   while (index !== -1) {
     const before = text.slice(0, index);
     const after = text.slice(index + literal.length);
-    if (!/[\p{L}\p{N}]'?$/u.test(before) && !/^'?[\p{L}\p{N}]/u.test(after)) return true;
+    const possessive = /^'s(?=$|[^\p{L}\p{N}])/iu.test(after);
+    if (!/[\p{L}\p{N}]'?$/u.test(before) && (!/^'?[\p{L}\p{N}]/u.test(after) || possessive)) return true;
     index = text.indexOf(literal, index + 1);
   }
   return false;
