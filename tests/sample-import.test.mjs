@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { authorSlug, detectFormat, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
+import { authorSlug, detectFormat, existingEmailBodies, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
 import { parseSentMail, senderAddresses } from "../app/voice/_lib/sentMail.mjs";
 
 test("author voice slugs preserve non-Latin names and existing Latin normalization", () => {
@@ -56,4 +56,13 @@ test("recognizes dated reply attributions without a year", () => {
     assert.equal(detectFormat(text), "email");
     assert.equal(sampleImportContent(text, detectFormat(text)), "Friday works.");
   }
+});
+
+test("reimport compares cleaned email bodies against old samples with quotes and signatures", () => {
+  const content = "Friday works.\n\n> Is Friday okay?\n\n-- \nPat";
+  const incoming = sampleImportContent(content, "email");
+  assert.equal(incoming, "Friday works.");
+  assert.ok(existingEmailBodies([{ content, format: "email" }]).has(incoming));
+  assert.ok(existingEmailBodies([{ content, kind: "sent" }]).has(incoming));
+  assert.ok(!existingEmailBodies([{ content, format: "blog" }]).has(incoming));
 });

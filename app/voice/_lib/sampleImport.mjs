@@ -32,6 +32,16 @@ export function sampleImportContent(text, format) {
   return stripSentBody(outlookExport ? normalized.slice(separator + 2) : normalized);
 }
 
+/** @param {{content: string, format?: string, kind?: string}[]} samples */
+export function existingEmailBodies(samples) {
+  return new Set(samples.flatMap(({ content, format, kind }) => {
+    const raw = content.trim();
+    const body = (format ? format === "email" : kind === "sent" || detectFormat(raw) === "email")
+      ? sampleImportContent(raw, "email") : raw;
+    return [raw, body].filter(Boolean);
+  }));
+}
+
 /** @param {string} text */
 export function splitWriting(text) {
   const normalized = text.trim().replace(/\r\n?/g, "\n");
