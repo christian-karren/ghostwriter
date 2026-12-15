@@ -66,7 +66,6 @@ test("literal evidence follows non-spaced words without splitting compound names
   for (const [name, fragments] of [
     ["Anne-Marie", ["Anne", "Marie"]], ["Anne‐Marie", ["Anne", "Marie"]],
     ["Anne‑Marie", ["Anne", "Marie"]], ["Gal·la", ["Gal", "la"]],
-    ["Riley_Chen", ["Riley", "Chen"]],
   ]) {
     const complete = email({ sender: part(name) });
     assert.equal(renderStructuredEmail(JSON.stringify(complete), identity, `Sign as ${name}.`), `Tuesday works.\n\n${name}`);
@@ -77,6 +76,14 @@ test("literal evidence follows non-spaced words without splitting compound names
 test("compact punctuation-delimited identity labels still ground literal values", () => {
   const response = email({ salutation: part("Dear"), recipient: part("Anne"), greetingPunctuation: ",", sender: part("Riley") });
   assert.equal(renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Greeting:Dear;To:Anne;Signature:Riley"), "Dear Anne,\n\nTuesday works.\n\nRiley");
+});
+
+test("Markdown connector punctuation delimits an exact recipient quote", () => {
+  const response = email({ recipient: part("Anne", "context"), greetingPunctuation: "," });
+  for (const marker of ["_", "__", "___"]) assert.equal(
+    renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Write a reply.", `Reply to ${marker}Anne${marker}.`),
+    "Anne,\n\nTuesday works.",
+  );
 });
 
 test("unsupported names, attached-context quotes and invented profile values reject rather than rewrite", () => {
