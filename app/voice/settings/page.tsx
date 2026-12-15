@@ -22,7 +22,7 @@ function OpenAIKeySettings() {
   useEffect(() => {
     hasOpenAIKey()
       .then(setConfigured)
-      .catch(() => setError("Could not check your API key in Keychain."))
+      .catch((err) => setError(typeof err === "string" ? err : "Could not check your API key in Keychain."))
       .finally(() => setBusy(false));
   }, []);
 
