@@ -76,6 +76,9 @@ export class QuotaLedger {
     const day = new Date(now).toISOString().slice(0, 10);
     const keys = [...new Set(identities)].map((identity) => `quota:${day}:${identity}`);
     const tokens = usage.input + usage.output;
+    if (keys.some((key) => tokens > (key.includes(":ip:") ? config.ipTokens : config.tokens))) {
+      return { status: 413, error: "This request is larger than your Ghostwriter token allowance. Shorten the context or use fewer writing samples." };
+    }
     const charge = cost(usage);
     const id = `reservation:${crypto.randomUUID()}`;
     return this.storage.transaction(async (txn) => {
@@ -127,7 +130,7 @@ export class QuotaLedger {
     let ticket;
     try {
       ticket = await this.reserve(identities, estimate(parsed.input));
-      if (ticket.error) return json(429, { error: ticket.error });
+      if (ticket.error) return json(ticket.status ?? 429, { error: ticket.error });
       const generate = createOpenAI({ key: this.env.OPENAI_API_KEY, fetchImpl: this.fetchImpl });
       const { usage, ...result } = await generate(parsed.input);
       await this.settle(ticket.id, usage);

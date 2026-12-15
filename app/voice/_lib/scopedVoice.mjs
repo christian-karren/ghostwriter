@@ -109,15 +109,19 @@ function opening(text, width) {
 /**
  * @param {Exemplar[]} samples
  * @param {(request: ReturnType<typeof analysisRequest>) => Promise<{text: string; model?: string; finishReason?: string}>} generate
- * @param {{formats?: Record<string, {fingerprint: string; text: string}>, core?: string}} [previous]
+ * @param {{formats?: Record<string, {fingerprint: string; text: string}>, core?: string, pending?: Record<string, {fingerprint: string; notes: string[]}>}} [previous]
+ * @param {(profile: {core: string; formats: Record<string, {fingerprint: string; text: string}>; pending: Record<string, {fingerprint: string; notes: string[]}>}) => void} [checkpoint]
  */
-export async function buildScopedProfile(samples, generate, previous) {
+export async function buildScopedProfile(samples, generate, previous, checkpoint) {
   const formats = /** @type {Record<string, {fingerprint: string; text: string}>} */ ({});
+  const pending = { ...previous?.pending };
+  const save = () => checkpoint?.({ core: "", formats: { ...previous?.formats, ...formats }, pending: { ...pending } });
   const byScope = [...FORMATS, "unclassified"];
   let changed = false;
   for (const format of byScope) {
     const group = samples.filter((s) => (sampleFormat(s) ?? "unclassified") === format && s.content.trim());
     if (!group.length) {
+      delete pending[format];
       if (previous?.formats?.[format]) changed = true;
       continue;
     }
@@ -133,19 +137,24 @@ export async function buildScopedProfile(samples, generate, previous) {
       const { content } = group[Math.floor(index * group.length / count)];
       return format === "blog" ? opening(content, 2600) : excerpt(content, 1300);
     });
-    const notes = [];
-    for (let start = 0; start < examples.length; start += 12) {
+    const unfinished = pending[format];
+    const notes = unfinished?.fingerprint === fingerprint ? [...unfinished.notes] : [];
+    for (let start = notes.length * 12; start < examples.length; start += 12) {
       const result = await generate(analysisRequest(
         "Describe 2–4 distinctive openings or argumentative moves as ordered steps a writer can reproduce on a new topic. For each, name the evidence, when to choose it, and when it would be inappropriate. Capture paragraph rhythm, transitions, exact punctuation spacing and register. Distinguish the author's recurring moves from generic writing advice. Quote only short diagnostic fragments. Do not invent a life story for the author.",
         { format, measurements: measurements(group), examples: examples.slice(start, start + 12) }, 1150,
       ));
       if (result.finishReason === "LENGTH") throw new Error("Voice format analysis was truncated.");
       notes.push(result.text.trim());
+      pending[format] = { fingerprint, notes: [...notes] };
+      save();
     }
     const text = notes.length === 1 ? notes[0] : (await generate(analysisRequest(
       "Merge these observations into one actionable format profile. Preserve the ordered structural moves, their use conditions, and typography. Discard generic advice.", { format, notes }, 800,
     ))).text.trim();
     formats[format] = { fingerprint, text };
+    delete pending[format];
+    save();
   }
   if (!Object.keys(formats).length) return { core: "", formats };
   const core = !changed && previous?.core ? previous.core :

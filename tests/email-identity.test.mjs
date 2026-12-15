@@ -116,3 +116,39 @@ test("an opening sentence containing a placeholder is preserved for validation, 
   assert.equal(hasDraftPlaceholder(body, false), true);
   assert.equal(applyEmailIdentity("Hi [Recipient],\n\nTuesday works.", identity), "Tuesday works.");
 });
+
+test("explicit recipient and sign-off survive without profile identity", () => {
+  const identity = inferEmailIdentity([], "self");
+  const draft = "Hi Taylor,\n\nTuesday works.\n\nBest,\nRiley";
+  assert.equal(applyEmailIdentity(draft, identity, "Write to Taylor and sign off Best, Riley."), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Write to Taylor. Sign off with ‘Best, Riley’."), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Write to Taylor. My name is Riley."), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Reply to Taylor."), "Hi Taylor,\n\nTuesday works.");
+});
+
+test("explicit identity overrides are distinct from recipients and attached context", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nAll the best,\nAlex" }], "self");
+  const draft = "Dear Taylor,\n\nTuesday works.\n\nBest,\nRiley";
+  const instruction = "Start with Dear Taylor, and sign off Best, Riley.";
+  assert.equal(applyEmailIdentity(draft, identity, instruction), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Email Taylor. Sign off as Riley."), "Hey Taylor!\n\nTuesday works.\n\nAll the best,\nRiley");
+  assert.equal(applyEmailIdentity(draft, identity, instruction, "Reply to Taylor about Riley."), "Hey Taylor!\n\nTuesday works.\n\nAll the best,\nAlex");
+  assert.equal(applyEmailIdentity(draft, identity, "Reply to Taylor. Do not sign off as Riley."), "Hey Taylor!\n\nTuesday works.\n\nAll the best,\nAlex");
+  assert.match(emailIdentityInstruction(identity), /Explicit user instructions.*override these defaults/);
+});
+
+test("identity normalization never fills an omitted component in an explicit ending", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nRiley" }], "self");
+  const unsigned = "Tuesday works.\n\nCheers,";
+  assert.equal(applyEmailIdentity(unsigned, identity, "End with Cheers, and do not add a name."), unsigned);
+  const nameOnly = "Tuesday works.\n\nRiley";
+  assert.equal(applyEmailIdentity(nameOnly, identity, "Sign off with Riley only."), nameOnly);
+  assert.equal(applyEmailIdentity("Tuesday works.\n\nBest,", identity, "Reply without adding my name."), "Tuesday works.\n\nBest,");
+});
+
+test("identity values can precede their greeting or signature instruction", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nRiley" }], "self");
+  const draft = "Dear Taylor,\n\nTuesday works.\n\nCheers,\nAlex";
+  assert.equal(applyEmailIdentity(draft, identity, "Use ‘Dear Taylor,’ as the greeting. Use ‘Cheers, Alex’ as the sign-off."), draft);
+  assert.equal(applyEmailIdentity(draft, identity, "Do not use ‘Dear Taylor,’ as the greeting. Do not use ‘Cheers, Alex’ as the signature."), "Hey Taylor!\n\nTuesday works.\n\nBest,\nRiley");
+});

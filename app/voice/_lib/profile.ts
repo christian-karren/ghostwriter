@@ -11,11 +11,11 @@ type ScopedProfile = Awaited<ReturnType<typeof buildScopedProfile>>;
 
 export function readScopedProfile(voiceId: VoiceId, samples: SampleMeta[]): ScopedProfile | undefined {
   const saved = readCache(voiceId);
-  if (!saved || saved.fingerprint !== profileFingerprint(samples)) return undefined;
+  if (!saved || saved.complete === false || saved.fingerprint !== profileFingerprint(samples)) return undefined;
   return saved.profile;
 }
 
-function readCache(voiceId: VoiceId): { fingerprint: string; profile: ScopedProfile } | undefined {
+function readCache(voiceId: VoiceId): { fingerprint: string; profile: ScopedProfile; complete?: boolean } | undefined {
   try {
     return JSON.parse(localStorage.getItem(`gw.voice-profile.v2:${voiceId}`) ?? "null") ?? undefined;
   } catch {
@@ -33,8 +33,11 @@ export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[]):
   }
 
   const run = (async () => {
-    const profile = await buildScopedProfile(samples, generateText, readCache(voiceId)?.profile);
-    localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint: profileFingerprint(samples), profile }));
+    const fingerprint = profileFingerprint(samples);
+    const profile = await buildScopedProfile(samples, generateText, readCache(voiceId)?.profile, (partial) => {
+      localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint, profile: partial, complete: false }));
+    });
+    localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint, profile }));
     return profile;
   })();
   pending.set(voiceId, run);

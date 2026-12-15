@@ -139,6 +139,35 @@ test("reservations use UTF-8 byte upper bounds and invalid limits fail closed", 
   assert.throws(() => limits({ GW_MAX_SPEND_USD: "Infinity" }));
 });
 
+test("oversized Unicode context gets actionable non-retry advice without consuming quota", async () => {
+  const s = setup();
+  const input = { ...payload, userPrompt: "日".repeat(34_000), maxOutputTokens: 2048 };
+  const rejected = await s.ledger.fetch(request("draft", input));
+  assert.equal(rejected.status, 413);
+  const { error } = await rejected.json();
+  assert.match(error, /Shorten the context or use fewer writing samples/);
+  assert.doesNotMatch(error, /tomorrow/);
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.storage.values.size, 0);
+  assert.equal((await s.ledger.fetch(request())).status, 200);
+  assert.equal(s.calls.length, 1);
+  const ipCapped = setup({ GW_IP_DAILY_TOKENS: "100" });
+  assert.equal((await ipCapped.ledger.fetch(request())).status, 413);
+  assert.equal(ipCapped.calls.length, 0);
+});
+
+test("an exhausted IP cannot hide an oversized installation request", async () => {
+  const s = setup({ GW_IP_DAILY_REQUESTS: "1" });
+  assert.equal((await s.ledger.fetch(request())).status, 200);
+  const before = structuredClone([...s.storage.values]);
+  const input = { ...payload, userPrompt: "日".repeat(34_000), maxOutputTokens: 2048 };
+  const rejected = await s.ledger.fetch(request("draft", input));
+  assert.equal(rejected.status, 413);
+  assert.match((await rejected.json()).error, /Shorten the context/);
+  assert.equal(s.calls.length, 1);
+  assert.deepEqual([...s.storage.values], before);
+});
+
 test("default hosted allowance admits a four-exemplar blog and ten-article profile analysis", async () => {
   const s = setup();
   const samples = Array.from({ length: 10 }, (_, index) => ({ id: String(index), format: "blog", content: String(index) + " A concrete example makes an argument legible.".repeat(100) }));
@@ -152,4 +181,50 @@ test("default hosted allowance admits a four-exemplar blog and ten-article profi
     return result.json();
   });
   assert.equal(s.calls.length, 3);
+});
+
+test("mixed-profile analysis resumes after the UTC reset without repeating completed calls", async (t) => {
+  const s = setup();
+  let today = Date.UTC(2026, 11, 15);
+  t.mock.method(Date, "now", () => today);
+  const samples = [["email", 25], ["tweet", 13], ["blog", 13]].flatMap(([format, count]) =>
+    Array.from({ length: count }, (_, i) => ({ id: `${format}-${i}`, format, content: `Synthetic ${format} ${i}.` })));
+  let saved;
+  const checkpoint = (profile) => { saved = structuredClone(profile); };
+  const generate = async (input) => {
+    const result = await s.ledger.fetch(request("profile", input));
+    const body = await result.json();
+    if (!result.ok) throw new Error(body.error);
+    return body;
+  };
+  await assert.rejects(buildScopedProfile(samples, generate, undefined, checkpoint), /daily/);
+  assert.equal(s.calls.length, 10);
+  today += 86_400_000;
+  const result = await buildScopedProfile(samples, generate, saved, checkpoint);
+  assert.ok(result.core);
+  assert.equal(Object.keys(result.formats).length, 3);
+  assert.equal(s.calls.length, 11, "Only the unfinished core request runs after reset");
+});
+
+test("individual analysis batches survive multiple daily quota resets", async (t) => {
+  const s = setup({ GW_DAILY_REQUESTS: "2" });
+  let today = Date.UTC(2026, 11, 15);
+  t.mock.method(Date, "now", () => today);
+  const samples = Array.from({ length: 36 }, (_, i) => ({ id: String(i), format: "blog", content: `Synthetic article ${i}.` }));
+  let saved;
+  const checkpoint = (profile) => { saved = structuredClone(profile); };
+  const generate = async (input) => {
+    const result = await s.ledger.fetch(request("profile", input));
+    const body = await result.json();
+    if (!result.ok) throw new Error(body.error);
+    return body;
+  };
+  await assert.rejects(buildScopedProfile(samples, generate, undefined, checkpoint), /daily/);
+  assert.equal(saved.pending.blog.notes.length, 2);
+  today += 86_400_000;
+  await assert.rejects(buildScopedProfile(samples, generate, saved, checkpoint), /daily/);
+  assert.ok(saved.formats.blog);
+  today += 86_400_000;
+  assert.ok((await buildScopedProfile(samples, generate, saved, checkpoint)).core);
+  assert.equal(s.calls.length, 5, "Three batches, one merge and one core; no repeated paid work");
 });
