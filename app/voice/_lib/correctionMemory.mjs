@@ -1,9 +1,27 @@
 /** @param {string | undefined} voiceId */
 export const usesLearnedStyle = (voiceId) => (voiceId ?? "self") === "self";
 
-/** @param {string | undefined} voiceId @param {() => Promise<string[]>} extract */
-export async function correctionLessons(voiceId, extract) {
-  return usesLearnedStyle(voiceId) ? extract() : [];
+/**
+ * @template {{id?: string, voiceId?: string, format?: import("./types").WritingFormat}} Options
+ * @template Result
+ * @param {(options: Options) => Promise<Result>} record
+ */
+export function skipSourceLedCorrections(record) {
+  /** @param {Options} options */
+  return async (options) => {
+    if (usesLearnedStyle(options.voiceId)) return record(options);
+    return { correction: {
+      id: options.id ?? crypto.randomUUID(),
+      createdAt: 0,
+      request: "",
+      draft: "",
+      rewrite: "",
+      note: "",
+      lessons: [],
+      voiceId: options.voiceId,
+      format: options.format,
+    } };
+  };
 }
 
 /** @param {{id: string}[]} corrections @param {string[]} sourceIds */

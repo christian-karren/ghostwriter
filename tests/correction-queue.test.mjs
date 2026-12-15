@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { createCorrectionQueue } from "../app/voice/_lib/correctionQueue.mjs";
-import { correctionLessons } from "../app/voice/_lib/correctionMemory.mjs";
+import { skipSourceLedCorrections } from "../app/voice/_lib/correctionMemory.mjs";
 
 test("concurrent corrections append once per id and survive a digest failure", async () => {
   const corrections = [];
@@ -33,20 +33,24 @@ test("concurrent corrections append once per id and survive a digest failure", a
   assert.deepEqual(events, ["create:first", "digest:first", "create:second", "digest:first,second"]);
 });
 
-test("recording an author correction does not extract lessons and remains idempotent", async (t) => {
+test("recording an author correction retains no text or storage and remains idempotent", async (t) => {
   const extract = t.mock.fn(async () => ["Make requests concrete."]);
   const corrections = [];
-  const record = createCorrectionQueue({
-    read: async () => ({ corrections }),
-    create: async (id, { voiceId }) => ({ id, voiceId, lessons: await correctionLessons(voiceId, extract) }),
+  const read = t.mock.fn(async () => ({ corrections }));
+  const record = skipSourceLedCorrections(createCorrectionQueue({
+    read,
+    create: async (id, { voiceId }) => ({ id, voiceId, lessons: await extract() }),
     append: async (correction) => { corrections.push(correction); return correction; },
     updateDigest: async () => {},
-  });
-  const options = { id: "author-edit", voiceId: "author:other" };
+  }));
+  const options = { id: "author-edit", voiceId: "author:other", request: "Request", draft: "Before", rewrite: "After", note: "Note" };
   const result = await record(options);
   assert.deepEqual(result.correction.lessons, []);
-  assert.deepEqual(await record(options), result);
-  assert.equal(corrections.length, 1);
+  assert.equal(result.correction.id, options.id);
+  assert.equal(result.correction.draft + result.correction.rewrite + result.correction.request + result.correction.note, "");
+  assert.deepEqual(await record({ ...options, draft: "Different retry" }), result);
+  assert.equal(corrections.length, 0);
+  assert.equal(read.mock.callCount(), 0);
   assert.equal(extract.mock.callCount(), 0);
   assert.deepEqual((await record({ id: "personal-edit", voiceId: "self" })).correction.lessons, ["Make requests concrete."]);
   assert.equal(extract.mock.callCount(), 1);
