@@ -63,7 +63,7 @@ export default function WritingStudio() {
       const text = scrubForFormat(result.text, snapshot.format);
       if (!text.trim()) throw new Error("The model returned an empty draft. Your current text is unchanged; try again.");
       edit(snapshot.id, (current) => {
-        const next = { ...current, composer: "", title: current.title === "Untitled draft" ? request.slice(0, 65) : current.title,
+        const next = { ...current, composer: instruction === undefined && current.composer === snapshot.composer ? "" : current.composer, title: current.title === "Untitled draft" ? request.slice(0, 65) : current.title,
           turns: [...current.turns, { role: "user" as const, content: request }, { role: "assistant" as const, content: text }],
           updatedAt: Date.now(), done: false };
         // First draft appears directly. Every later change is an explicit, rejectable suggestion.
