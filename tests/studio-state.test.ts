@@ -17,6 +17,11 @@ test("agent suggestions cannot overwrite edits made while the request was runnin
   assert.equal(draft.canvas, "My newest manual edit");
 });
 
+test("selection revisions retain word and paragraph boundaries from the selected text", () => {
+  assert.equal(suggestionText({ base: "One. Wordy. Next.", text: "Tight.", instruction: "tighten", selection: { start: 5, end: 12 } }), "One. Tight. Next.");
+  assert.equal(suggestionText({ base: "One.\n\nWordy.\n\nNext.", text: "Tight.", instruction: "tighten", selection: { start: 5, end: 14 } }), "One.\n\nTight.\n\nNext.");
+});
+
 test("finish learns manual edits made before and after an agent revision, not the agent's own rewrite", () => {
   let state = emptyStudio();
   const draft = { ...state.drafts[0], canvas: "My first edit", baseline: "The first AI draft",

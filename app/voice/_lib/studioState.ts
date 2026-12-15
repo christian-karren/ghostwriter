@@ -88,7 +88,12 @@ export function suggestionText(suggestion: DraftSuggestion): string {
   if (selection.start < 0 || selection.end <= selection.start || selection.end > base.length) {
     throw new Error("That selection is no longer valid. Select the text again.");
   }
-  return base.slice(0, selection.start) + text + base.slice(selection.end);
+  // Generation normalizes its output. Keep the selected boundary separators so
+  // selecting a sentence with its space/newline cannot join its neighbours.
+  const selected = base.slice(selection.start, selection.end);
+  const leading = selected.match(/^\s*/u)?.[0] ?? "";
+  const trailing = selected.trim() ? selected.match(/\s*$/u)?.[0] ?? "" : "";
+  return base.slice(0, selection.start) + leading + text.trim() + trailing + base.slice(selection.end);
 }
 
 /** Only apply against the exact snapshot the agent saw. Never overwrite newer manual edits. */
