@@ -1,0 +1,64 @@
+import assert from "node:assert/strict";
+import { once } from "node:events";
+import { mkdtempSync, rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { join } from "node:path";
+import { test } from "node:test";
+
+import { createBudget } from "../server/budget.mjs";
+import { createOpenAI, DEFAULT_RATES } from "../server/openai.mjs";
+import { createProxy } from "../server/proxy.mjs";
+
+test("accounts for pending reservations; actual token usage and UTC reset control the cap", () => {
+  let utc = Date.UTC(2025, 0, 1, 23);
+  const budget = createBudget({ dailyRequests: 3, dailyTokens: 100, maxSpend: 100, rates: DEFAULT_RATES, now: () => utc });
+  const first = budget.reserve(["ip", "device-1"], { input: 40, output: 40 });
+  assert.match(budget.reserve(["ip", "device-2"], { input: 20, output: 1 }).error, /daily/);
+  first.settle({ input: 10, output: 5 });
+  assert.ok(budget.reserve(["ip", "device-2"], { input: 20, output: 1 }).settle);
+  assert.ok(budget.reserve(["ip", "device-2"], { input: 2, output: 1 }).settle);
+  assert.match(budget.reserve(["ip"], { input: 1, output: 1 }).error, /daily/);
+  utc += 60 * 60 * 1000;
+  assert.ok(budget.reserve(["ip"], { input: 1, output: 1 }).settle);
+});
+
+test("global reservations survive a restart and block future spend", (t) => {
+  const directory = mkdtempSync(join(homedir(), ".ghostwriter-budget-test-"));
+  t.after(() => rmSync(directory, { recursive: true }));
+  const options = { dailyRequests: 100, dailyTokens: 1000, maxSpend: 0.0002, rates: DEFAULT_RATES, path: join(directory, "usage.json") };
+  const first = createBudget(options);
+  assert.ok(first.reserve(["device"], { input: 100, output: 90 }).settle);
+  const restarted = createBudget(options);
+  assert.match(restarted.reserve(["other"], { input: 100, output: 10 }).error, /spend limit/);
+});
+
+test("proxy invokes stubbed OpenAI once and refuses a new device on the same capped IP", async (t) => {
+  const budget = createBudget({ dailyRequests: 1, dailyTokens: 10_000, maxSpend: 1, rates: DEFAULT_RATES });
+  const logs = [];
+  const calls = [];
+  const generate = createOpenAI({
+    key: "stub-key",
+    fetchImpl: async (_url, { body }) => {
+      calls.push(JSON.parse(body));
+      return Response.json({ choices: [{ message: { content: "hey there" }, finish_reason: "stop" }], usage: { prompt_tokens: 12, completion_tokens: 3 } });
+    },
+  });
+  const proxy = createProxy({ budget, generate, log: (entry) => logs.push(JSON.parse(entry)) });
+  proxy.listen(0, "127.0.0.1");
+  t.after(() => proxy.close());
+  await once(proxy, "listening");
+  const url = `http://127.0.0.1:${proxy.address().port}`;
+  const request = (route, device) => fetch(`${url}/${route}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", "X-Ghostwriter-Device": device },
+    body: JSON.stringify({ systemPrompt: "Write.", userPrompt: "Please reply.", maxOutputTokens: 50 }),
+  });
+  const first = await request("draft", "00000000-0000-4000-a000-000000000001");
+  assert.equal(first.status, 200);
+  assert.deepEqual(await first.json(), { model: "gpt-4.1-mini", text: "hey there", finishReason: "stop" });
+  assert.equal((await request("rewrite", "00000000-0000-4000-a000-000000000002")).status, 429);
+  assert.equal(calls.length, 1);
+  assert.equal(logs[0].input, 12);
+  assert.equal(logs[0].output, 3);
+  assert.ok(logs[0].estimatedCost > 0);
+});

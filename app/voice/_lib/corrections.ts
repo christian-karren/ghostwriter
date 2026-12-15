@@ -1,6 +1,6 @@
 "use client";
 
-import { generateText } from "./gemini";
+import { generateText } from "./openai";
 import {
   appendCorrection,
   loadCorrections,
@@ -51,13 +51,12 @@ Produce a clean, well-organized digest. Group related items. Resolve contradicti
 Output a single coherent passage of 200 to 500 words, written in second-person imperative ("Do X. Avoid Y."). Use short labeled sections if helpful. Output ONLY the digest. No preamble. No commentary.`;
 
 async function extractLessons(opts: {
-  apiKey: string;
   request: string;
   draft: string;
   rewrite: string;
   note?: string;
 }): Promise<string[]> {
-  const { apiKey, request, draft, rewrite, note } = opts;
+  const { request, draft, rewrite, note } = opts;
   if (!draft.trim() || !rewrite.trim()) {
     throw new Error("Need both the draft and your rewrite to extract lessons.");
   }
@@ -66,22 +65,20 @@ async function extractLessons(opts: {
   }`;
 
   const result = await generateText({
-    apiKey,
+    operation: "rewrite",
     systemPrompt: EXTRACT_SYSTEM,
     userPrompt,
     temperature: 0.3,
     maxOutputTokens: 4096,
-    thinkingBudget: 0,
   });
 
   return parseLessons(result.text);
 }
 
 export async function consolidateDigest(opts: {
-  apiKey: string;
   corrections: Correction[];
 }): Promise<string> {
-  const { apiKey, corrections } = opts;
+  const { corrections } = opts;
   if (corrections.length === 0) return "";
 
   const allLessons = corrections
@@ -96,29 +93,26 @@ export async function consolidateDigest(opts: {
     .join("\n")}`;
 
   const result = await generateText({
-    apiKey,
+    operation: "rewrite",
     systemPrompt: CONSOLIDATE_SYSTEM,
     userPrompt,
     temperature: 0.3,
-    maxOutputTokens: 8192,
-    thinkingBudget: 0,
+    maxOutputTokens: 1024,
   });
 
   return result.text.trim();
 }
 
 export async function recordCorrection(opts: {
-  apiKey: string;
   request: string;
   draft: string;
   rewrite: string;
   note?: string;
   forceDigestOverwrite?: boolean;
 }): Promise<{ correction: Correction }> {
-  const { apiKey, request, draft, rewrite, note, forceDigestOverwrite } = opts;
+  const { request, draft, rewrite, note, forceDigestOverwrite } = opts;
 
   const lessons = await extractLessons({
-    apiKey,
     request,
     draft,
     rewrite,
@@ -139,7 +133,6 @@ export async function recordCorrection(opts: {
 
   const log = await loadCorrections();
   const digest = await consolidateDigest({
-    apiKey,
     corrections: log.corrections,
   });
 

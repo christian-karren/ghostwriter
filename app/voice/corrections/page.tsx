@@ -23,7 +23,7 @@ import { formatRelativeTime } from "../_lib/time";
 import type { Correction } from "../_lib/types";
 
 export default function CorrectionsPage() {
-  const { corrections: log, settings, refreshCorrections } = useData();
+  const { corrections: log, refreshCorrections } = useData();
   const [status, setStatus] = useState<{
     state: "idle" | "rebuilding" | "error";
     message?: string;
@@ -31,13 +31,6 @@ export default function CorrectionsPage() {
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   async function handleRebuildDigest() {
-    if (!settings.apiKey) {
-      setStatus({
-        state: "error",
-        message: "Add your Gemini API key in Settings first.",
-      });
-      return;
-    }
     if (log.corrections.length === 0) {
       setStatus({
         state: "error",
@@ -48,7 +41,6 @@ export default function CorrectionsPage() {
     setStatus({ state: "rebuilding" });
     try {
       const digest = await consolidateDigest({
-        apiKey: settings.apiKey,
         corrections: log.corrections,
       });
       await saveCorrectionsDigest({

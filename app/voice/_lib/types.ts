@@ -1,4 +1,4 @@
-export type SampleKind = "own" | "liked";
+export type SampleKind = "own" | "liked" | "sent";
 
 export type SampleMeta = {
   id: string;
@@ -17,13 +17,12 @@ export type SampleMeta = {
 export type Sample = SampleMeta & { content: string };
 
 export type Settings = {
-  apiKey: string;
   temperature: number;
   onboardingComplete: boolean;
 };
 
 export type Violation = {
-  kind: "em-dash" | "colon" | "long-sentence" | "contrastive" | "pronoun-stack";
+  kind: "em-dash" | "colon" | "long-sentence" | "contrastive" | "pronoun-stack" | "ai-phrase" | "triplet";
   start: number;
   end: number;
   message: string;
@@ -68,6 +67,7 @@ export type ArchivedGenerationMeta = {
   ms: number;
   accepted: boolean;
   retried: boolean;
+  flaggedPhrases?: string[];
 };
 
 export type GenerationFull = {
@@ -85,6 +85,7 @@ export type LastDraft = {
   output: string;
   attemptsUsed: number;
   truncated: boolean;
+  flaggedPhrases: string[];
   finishedAt: number;
 };
 
@@ -97,12 +98,5 @@ export type ArchiveGenerationInput = {
   draftV2?: string;
   violationsV2?: Violation[];
   finalText: string;
-  meta: {
-    model: string;
-    temperature: number;
-    finishReason: string;
-    ms: number;
-    accepted: boolean;
-    retried: boolean;
-  };
+  meta: ArchivedGenerationMeta;
 };

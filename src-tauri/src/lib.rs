@@ -118,21 +118,6 @@ async fn write_settings(app: AppHandle, settings: settings::Settings) -> AppResu
 }
 
 #[tauri::command]
-fn get_api_key() -> AppResult<Option<String>> {
-    secrets::get_key()
-}
-
-#[tauri::command]
-fn set_api_key(value: String) -> AppResult<()> {
-    secrets::set_key(&value)
-}
-
-#[tauri::command]
-fn delete_api_key() -> AppResult<()> {
-    secrets::delete_key()
-}
-
-#[tauri::command]
 async fn archive_generation(app: AppHandle, input: history::ArchiveGenerationInput) -> AppResult<String> {
     let r = root(&app).await?;
     history::archive(&r, input).await
@@ -182,6 +167,7 @@ pub fn run() {
 
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
+                let _ = secrets::delete_key();
                 if let Ok(r) = DataRoot::resolve(&handle) {
                     if let Err(e) = r.ensure_all().await {
                         log::error!("failed to ensure data dir: {e}");
@@ -210,9 +196,6 @@ pub fn run() {
             delete_correction,
             read_settings,
             write_settings,
-            get_api_key,
-            set_api_key,
-            delete_api_key,
             archive_generation,
             list_generations,
             read_generation,

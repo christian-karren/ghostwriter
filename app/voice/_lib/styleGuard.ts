@@ -1,4 +1,5 @@
 import type { Violation } from "./types";
+import { findSlop } from "./slop.mjs";
 import { countWords } from "./words";
 
 export const MAX_SENTENCE_WORDS = 40;
@@ -67,10 +68,11 @@ export function scrubMarkdown(text: string): string {
 
 const PRONOUN_OPENER = /^(it'?s?|its|they|their|them|these|this|that|those|he|she|him|her|his|hers)\b/i;
 
-export function findViolations(text: string): Violation[] {
-  const violations: Violation[] = [];
+export { flaggedPhrases } from "./slop.mjs";
 
-  for (const match of text.matchAll(/[—–]/g)) {
+export function findViolations(text: string): Violation[] {
+  const violations: Violation[] = findSlop(text);
+  for (const match of text.matchAll(/–/g)) {
     const start = match.index ?? 0;
     violations.push({
       kind: "em-dash",

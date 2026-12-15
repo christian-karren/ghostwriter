@@ -2,7 +2,15 @@ This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-
 
 ## Getting Started
 
-First, run the development server:
+Ghostwriter drafts replies and other writing using your sent writing as style examples. The browser and desktop app always use the same proxy, so you do not need to enter a key in either app.
+
+Install dependencies with `npm ci` (Node.js 22.18 or newer). Run the local proxy in a separate terminal with `OPENAI_API_KEY` supplied by your environment or secret manager:
+
+```bash
+npm run proxy
+```
+
+The proxy listens only on `127.0.0.1:8787`. Start the frontend:
 
 ```bash
 npm run dev
@@ -14,9 +22,20 @@ pnpm dev
 bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
+Open [http://localhost:3000/voice/](http://localhost:3000/voice/). Use **Samples → Import sent email** to paste your reply or import an `.eml` or Gmail Takeout Sent `.mbox` file. Then try **Blind test** with a reply you haven't saved as a sample or revision. Your answers are stored on this device; Ghostwriter sends your prompts and the voice examples it needs to OpenAI through the local proxy.
 
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+### Proxy configuration
+
+- `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL`: frontend build-time URL, defaults to `http://127.0.0.1:8787`; applies to web and Tauri. Set `GW_PROXY_PORT` and `GW_ALLOWED_ORIGINS` on the proxy if using different local ports or origins.
+- `GW_MODEL`: defaults to `gpt-4.1-mini`. For other compatible chat models, also set `GW_INPUT_USD_PER_M` and `GW_OUTPUT_USD_PER_M`.
+- `GW_DAILY_REQUESTS` and `GW_DAILY_TOKENS`: defaults to 100 calls and 200,000 combined tokens per UTC day. Device IDs are anonymous, with an IP ceiling to prevent resets from bypassing the local cap. Draft, profile and rewrite calls all count.
+- `GW_MAX_SPEND_USD`: defaults to $3.50 across requests and restarts; `GW_USAGE_FILE` defaults to `.ghostwriter-usage.json`. Use one proxy process per ledger. The proxy reserves an upper estimate before forwarding, then reconciles with the API's reported tokens; unresolved requests retain the reservation. Usage logs do not contain drafts, prompts, or keys.
+
+The local caps are not authentication. Do not expose the proxy publicly or publish a build pointing to a hosted key until ongoing spend is approved and genuine shared-service identity and quotas are in place.
+
+### Checks and evaluation
+
+Run `npm test`, `npm run lint` and `npm run build`; the build writes static files to `out/`. Run `node eval/enron.mjs --dry-run` to check public dataset splits without an API key. To run the paid comparison, remove `--dry-run` with `OPENAI_API_KEY` in the environment. It evaluates three writers, ten held-out replies per writer, comparing the voice pipeline against a simple reply prompt. Its separate ledger (default `~/.ghostwriter-enron-usage.json`) caps estimated spend at $3.50 and makes restarts count towards the same limit.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 

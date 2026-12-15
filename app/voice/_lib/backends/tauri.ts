@@ -16,7 +16,6 @@ import type {
 } from "../types";
 
 const DEFAULT_SETTINGS: Settings = {
-  apiKey: "",
   temperature: 0.7,
   onboardingComplete: false,
 };
@@ -73,12 +72,7 @@ export async function deleteSample(id: string): Promise<void> {
 /* settings */
 
 export async function loadSettings(): Promise<Settings> {
-  const [base, apiKey] = await Promise.all([
-    invoke<{ temperature: number; onboardingComplete?: boolean }>(
-      "read_settings",
-    ),
-    invoke<string | null>("get_api_key"),
-  ]);
+  const base = await invoke<{ temperature: number; onboardingComplete?: boolean }>("read_settings");
   return {
     ...DEFAULT_SETTINGS,
     temperature:
@@ -86,25 +80,16 @@ export async function loadSettings(): Promise<Settings> {
         ? base.temperature
         : DEFAULT_SETTINGS.temperature,
     onboardingComplete: base.onboardingComplete ?? false,
-    apiKey: apiKey ?? "",
   };
 }
 
 export async function saveSettings(s: Settings): Promise<void> {
-  const tasks: Promise<unknown>[] = [
-    invoke("write_settings", {
-      settings: {
-        temperature: s.temperature,
-        onboardingComplete: s.onboardingComplete,
-      },
-    }),
-  ];
-  tasks.push(
-    s.apiKey
-      ? invoke("set_api_key", { value: s.apiKey })
-      : invoke("delete_api_key"),
-  );
-  await Promise.all(tasks);
+  await invoke("write_settings", {
+    settings: {
+      temperature: s.temperature,
+      onboardingComplete: s.onboardingComplete,
+    },
+  });
 }
 
 /* profile */

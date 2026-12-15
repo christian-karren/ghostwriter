@@ -121,10 +121,10 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, [refreshAll]);
 
   // Auto-extract voice profile when samples change.
-  // Skips if: no API key, no samples, profile is up to date, or user hand-edited it.
+  // Skips if: onboarding is incomplete, no samples, profile is up to date, or user hand-edited it.
   // Debounced so rapid sample uploads only trigger one extraction.
   useEffect(() => {
-    if (!settings?.apiKey) return;
+    if (!settings?.onboardingComplete) return;
     if (samples.length === 0) return;
     if (profile && !isProfileStale(profile, samples)) return;
     if (profile?.userEdited) return;
@@ -139,7 +139,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
         const fullSamples = await hydrateSamples(samples);
         if (cancelled) return;
         const next = await extractVoiceProfile({
-          apiKey: settings.apiKey,
           samples: fullSamples,
         });
         if (cancelled) return;
@@ -160,12 +159,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [samples, settings?.apiKey, profile, refreshProfile]);
+  }, [samples, settings?.onboardingComplete, profile, refreshProfile]);
 
   const regenerateProfile = useCallback(async () => {
-    if (!settings?.apiKey) {
-      throw new Error("No API key set. Add your Gemini API key in Settings.");
-    }
     if (samples.length === 0) {
       throw new Error("No samples to analyze. Add at least one writing sample first.");
     }
@@ -176,7 +172,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     try {
       const fullSamples = await hydrateSamples(samples);
       const next = await extractVoiceProfile({
-        apiKey: settings.apiKey,
         samples: fullSamples,
       });
       await saveProfile(next, false);
@@ -189,7 +184,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       inFlightRef.current = false;
       setProfileSyncing(false);
     }
-  }, [samples, settings?.apiKey, refreshProfile]);
+  }, [samples, refreshProfile]);
 
   const value = useMemo<DataContextValue | null>(() => {
     if (settings === null || corrections === null) return null;

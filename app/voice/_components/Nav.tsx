@@ -12,6 +12,7 @@ const LOGO_SRC = `${BASE}/ghostwriter.png`;
 
 const TABS = [
   { href: "/voice/generate", label: "Generate" },
+  { href: "/voice/blind-test", label: "Blind test" },
   { href: "/voice/samples", label: "Samples" },
   { href: "/voice/corrections", label: "Revisions" },
   { href: "/voice/settings", label: "Settings" },

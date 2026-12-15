@@ -10,7 +10,7 @@ import {
 } from "../_lib/storage";
 import { useData } from "../_lib/DataProvider";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
-import { isProfileStale } from "../_lib/profile";
+import { parseSentMail, senderAddresses, stripSentBody } from "../_lib/sentMail.mjs";
 import { formatRelativeTime } from "../_lib/time";
 import type { Sample } from "../_lib/types";
 import { countWords } from "../_lib/words";
@@ -33,7 +33,6 @@ const PREVIEW_LEN = 320;
 export default function SamplesPage() {
   const {
     samples,
-    settings,
     profile,
     profileSyncing,
     profileSyncError,
@@ -44,6 +43,11 @@ export default function SamplesPage() {
   const [hydrated, setHydrated] = useState<Map<string, string>>(new Map());
   const [name, setName] = useState("");
   const [content, setContent] = useState("");
+  const [sender, setSender] = useState("");
+  const [sentText, setSentText] = useState("");
+  const [sentFile, setSentFile] = useState<File | null>(null);
+  const [importing, setImporting] = useState(false);
+  const [mailStatus, setMailStatus] = useState<{ error: boolean; message: string } | null>(null);
   const [editingId, setEditingId] = useState<string | null>(null);
   const [editName, setEditName] = useState("");
   const [editContent, setEditContent] = useState("");
@@ -92,6 +96,46 @@ export default function SamplesPage() {
     setName("");
     setContent("");
     await refreshSamples();
+  }
+
+  async function importMail() {
+    setImporting(true);
+    setMailStatus(null);
+    try {
+      const addresses = senderAddresses(sender);
+      if (sentFile && sentFile.size > 64 * 1024 * 1024) {
+        throw new Error("This mailbox is over 64 MB. Export only Sent from Takeout or try a smaller file.");
+      }
+      const pasted = sentText.trim();
+      const raw = sentFile ? await sentFile.text() : pasted;
+      const hasHeaders = /^[\w-]+:/i.test(raw) && /^From:\s*.+$/im.test(raw.split(/\r?\n\r?\n/, 1)[0]);
+      const cleaned = stripSentBody(pasted);
+      const imported = sentFile || hasHeaders || /^From \S+ /m.test(pasted)
+        ? await parseSentMail(raw, addresses)
+        : cleaned ? [{ name: "Pasted sent reply", content: cleaned }] : [];
+      if (!imported.length) throw new Error("No authored messages found. Check the sender address or paste your reply text.");
+      const existing = new Set((await hydrateSamples(samples)).map((sample) => sample.content.trim()));
+      let added = 0;
+      for (const message of imported) {
+        if (existing.has(message.content)) continue;
+        await addSample({
+          name: message.name,
+          kind: "sent",
+          bytes: new TextEncoder().encode(message.content),
+          mimeType: "text/plain",
+        });
+        existing.add(message.content);
+        added++;
+      }
+      await refreshSamples();
+      setMailStatus({ error: false, message: `Added ${added} sent ${added === 1 ? "message" : "messages"} as samples.` });
+      setSentText("");
+      setSentFile(null);
+    } catch (error) {
+      setMailStatus({ error: true, message: error instanceof Error ? error.message : "Could not import sent mail." });
+    } finally {
+      setImporting(false);
+    }
   }
 
   async function handleDelete(id: string) {
@@ -247,10 +291,6 @@ export default function SamplesPage() {
 
   const previewWordCount = countWords(content);
 
-  const profileStale =
-    profile && samples.length > 0 && isProfileStale(profile, samples);
-  const hasKey = !!settings.apiKey;
-
   return (
     <div className="pt-8 pb-24 space-y-12">
       <PageHeader
@@ -285,7 +325,6 @@ export default function SamplesPage() {
             )}
             {profile &&
               !profileSyncing &&
-              hasKey &&
               samples.length > 0 &&
               !profile.userEdited && (
                 <GhostButton
@@ -306,13 +345,7 @@ export default function SamplesPage() {
               Add samples below and a voice profile will be distilled automatically.
             </p>
           )}
-          {!profile && samples.length > 0 && !hasKey && (
-            <p className="text-[14px] text-muted leading-relaxed">
-              Add your Gemini API key in Settings and the profile will distill
-              itself.
-            </p>
-          )}
-          {!profile && samples.length > 0 && hasKey && (
+          {!profile && samples.length > 0 && !profileSyncError && (
             <p className="text-[14px] text-muted italic leading-relaxed">
               Reading your samples…
             </p>
@@ -325,21 +358,16 @@ export default function SamplesPage() {
                   paused. Delete the file (in your data folder) to resume.
                 </Banner>
               )}
-              {profileStale && !profileSyncing && !hasKey && (
-                <Banner tone="info">
-                  Your samples have changed. Add your Gemini API key in Settings to
-                  refresh the profile.
-                </Banner>
-              )}
               <p className="text-[15px] leading-[1.7] whitespace-pre-wrap text-ink/90">
                 {profile.profile}
               </p>
             </>
           )}
           {profileSyncError && (
-            <Banner tone="error">
-              Couldn&apos;t refresh voice profile: {profileSyncError}
-            </Banner>
+            <>
+              <Banner tone="error">Couldn&apos;t refresh voice profile: {profileSyncError}</Banner>
+              {!profile && <GhostButton onClick={() => void regenerateProfile().catch(() => {})}>Retry</GhostButton>}
+            </>
           )}
         </Card>
       </section>
@@ -393,6 +421,32 @@ export default function SamplesPage() {
           <Banner tone="warn">{uploadStatus.message}</Banner>
         )}
       </section>
+
+      <Card className="space-y-4" as="section">
+        <Eyebrow>Import sent email</Eyebrow>
+        <p className="text-sm text-muted">
+          Paste a reply you wrote, or choose an .eml file or Gmail Takeout Sent .mbox.
+          For files or pasted raw email, enter your sending addresses so only messages from you are kept (up to 30 per import).
+          Ghostwriter strips quoted replies and signature blocks before using them as voice samples.
+        </p>
+        <div className="space-y-2">
+          <FieldLabel htmlFor="sent-addresses">Your sending addresses</FieldLabel>
+          <input id="sent-addresses" className={inputClass} value={sender} onChange={(event) => setSender(event.target.value)} placeholder="you@example.com, alias@example.com" disabled={importing} />
+        </div>
+        <div className="space-y-2">
+          <FieldLabel htmlFor="sent-file">Email file</FieldLabel>
+          <input id="sent-file" type="file" accept=".eml,.mbox,message/rfc822,application/mbox" disabled={importing} onChange={(event) => { setSentFile(event.target.files?.[0] ?? null); event.target.value = ""; }} />
+          {sentFile && <span className="text-sm text-muted">{sentFile.name} <GhostButton onClick={() => setSentFile(null)}>Remove</GhostButton></span>}
+        </div>
+        <div className="space-y-2">
+          <FieldLabel htmlFor="sent-text">Or paste a sent reply</FieldLabel>
+          <textarea id="sent-text" className={textareaClass} rows={5} value={sentText} onChange={(event) => setSentText(event.target.value)} disabled={importing || !!sentFile} />
+        </div>
+        <PrimaryButton onClick={importMail} disabled={importing || (!sentFile && !sentText.trim()) || (!!sentFile && !senderAddresses(sender).size)}>
+          {importing ? "Importing…" : "Import sent writing"}
+        </PrimaryButton>
+        {mailStatus && <Banner tone={mailStatus.error ? "error" : "success"}>{mailStatus.message}</Banner>}
+      </Card>
 
       <Card
         className="space-y-6 reveal"
@@ -607,4 +661,3 @@ function UploadIcon() {
     </svg>
   );
 }
-

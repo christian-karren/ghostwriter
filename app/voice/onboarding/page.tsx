@@ -12,7 +12,7 @@ const WELCOME_AUTO_ADVANCE_MS = 3000;
 const LOGO_SRC = `${process.env.NEXT_PUBLIC_BASE_PATH || ""}/ghostwriter.png`;
 const FADE_MS = 160;
 
-type Step = "welcome" | "samples" | "apiKey";
+type Step = "welcome" | "samples";
 
 function wait(ms: number) {
   return new Promise<void>((resolve) => window.setTimeout(resolve, ms));
@@ -53,26 +53,7 @@ export default function OnboardingPage() {
     if (step === "welcome") {
       return <WelcomeStep onAdvance={() => transitionTo("samples")} />;
     }
-    if (step === "samples") {
-      return (
-        <SamplesStep
-          onSamplesChanged={refreshSamples}
-          onContinue={() => transitionTo("apiKey")}
-          onSkip={() => transitionTo("apiKey")}
-        />
-      );
-    }
-    return (
-      <ApiKeyStep
-        currentKey={settings.apiKey}
-        onContinue={async (key) => {
-          await saveSettings({ ...settings, apiKey: key, onboardingComplete: true });
-          await refreshSettings();
-          await fadeOutAndNavigate("/voice/generate");
-        }}
-        onSkip={finish}
-      />
-    );
+    return <SamplesStep onSamplesChanged={refreshSamples} onContinue={finish} onSkip={finish} />;
   })();
 
   return (
@@ -330,114 +311,6 @@ function SamplesStep({
         >
           Continue
           <span aria-hidden className="ml-0.5">→</span>
-        </button>
-      </div>
-    </div>
-  );
-}
-
-function ApiKeyStep({
-  currentKey,
-  onContinue,
-  onSkip,
-}: {
-  currentKey: string;
-  onContinue: (key: string) => void | Promise<void>;
-  onSkip: () => void | Promise<void>;
-}) {
-  const [key, setKey] = useState(currentKey);
-  const [reveal, setReveal] = useState(false);
-  const [submitting, setSubmitting] = useState(false);
-
-  async function handleContinue() {
-    if (!key.trim()) return;
-    setSubmitting(true);
-    try {
-      await onContinue(key.trim());
-    } finally {
-      setSubmitting(false);
-    }
-  }
-
-  return (
-    <div className="fixed inset-0 min-h-screen w-full bg-white text-neutral-800 flex flex-col">
-      <div className="flex items-center justify-end px-8 pt-6 sm:pt-8">
-        <button
-          type="button"
-          onClick={onSkip}
-          disabled={submitting}
-          className="rounded-full border border-neutral-300 px-5 py-2 text-[13.5px] text-neutral-600 hover:text-neutral-900 hover:border-neutral-400 transition-colors disabled:opacity-50 disabled:pointer-events-none"
-        >
-          Do it later
-        </button>
-      </div>
-
-      <div className="flex-1 flex flex-col items-center justify-center px-6 pb-12 max-w-xl mx-auto w-full">
-        <h2 className="text-[32px] sm:text-[40px] font-semibold tracking-tight2 text-neutral-800 text-center leading-[1.1]">
-          Add your Gemini API key
-        </h2>
-        <p className="mt-4 text-[15px] sm:text-[16px] text-neutral-500 text-center leading-relaxed">
-          Ghostwriter uses Google&apos;s free Gemini API to draft for you. Grab a free key
-          from{" "}
-          <a
-            href="https://aistudio.google.com/apikey"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-neutral-900 underline decoration-neutral-300 underline-offset-4 hover:decoration-neutral-800"
-          >
-            aistudio.google.com/apikey
-          </a>{" "}
-          (sign in, click &ldquo;Create API key&rdquo;).
-        </p>
-
-        <div className="mt-10 w-full">
-          <label
-            htmlFor="onboarding-api-key"
-            className="block text-[11.5px] uppercase tracking-eyebrow text-neutral-500 mb-2"
-          >
-            API key
-          </label>
-          <div className="relative">
-            <input
-              id="onboarding-api-key"
-              type={reveal ? "text" : "password"}
-              value={key}
-              onChange={(e) => setKey(e.target.value.trim())}
-              placeholder="AIza..."
-              spellCheck={false}
-              autoComplete="off"
-              className="w-full rounded-xl border border-neutral-300 bg-white px-4 py-3 pr-16 font-mono text-[13.5px] text-neutral-800 placeholder-neutral-400 outline-none transition-colors focus:border-neutral-500"
-            />
-            <button
-              type="button"
-              onClick={() => setReveal((v) => !v)}
-              className="absolute right-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md text-[11px] text-neutral-500 hover:text-neutral-900 hover:bg-neutral-100 transition-colors"
-            >
-              {reveal ? "Hide" : "Show"}
-            </button>
-          </div>
-          <p className="mt-2 text-[12px] text-neutral-500">
-            Stored in your macOS Keychain. Never touches disk.
-          </p>
-        </div>
-
-        <button
-          type="button"
-          onClick={handleContinue}
-          disabled={!key.trim() || submitting}
-          className="mt-8 inline-flex items-center justify-center gap-1.5 rounded-full bg-neutral-900 text-white px-6 py-3 text-[14px] font-medium tracking-tight transition-all hover:bg-neutral-800 disabled:opacity-40 disabled:pointer-events-none"
-        >
-          {submitting ? (
-            <>
-              <Spinner />
-              Saving…
-            </>
-          ) : (
-            <>
-              Continue
-              <span aria-hidden className="ml-0.5">→</span>
-            </>
-          )}
         </button>
       </div>
     </div>

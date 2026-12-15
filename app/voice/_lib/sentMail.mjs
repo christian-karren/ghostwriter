@@ -1,0 +1,71 @@
+import PostalMime from "postal-mime";
+
+const QUOTE = /^(?:\s*>|\s*On\s.+\bwrote:\s*$|\s*-{2,}\s*(?:Original Message|Forwarded (?:message|by))\b|\s*Begin forwarded message:\s*$)/i;
+const SIGNATURE = /^(?:--(?:\s|$)|Sent from my\b|Get Outlook for\b|This (?:e-?mail|message) (?:and any attachments|is confidential)\b)/i;
+const MBOX_SEPARATOR = /^From \S+ (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}.*|\d{4}-\d{2}-\d{2}.*)\n/i;
+
+/** @param {string} body */
+export function stripSentBody(body) {
+  const lines = body.replace(/\r\n?/g, "\n").split("\n");
+  const output = [];
+  for (let i = 0; i < lines.length; i++) {
+    const line = lines[i];
+    const outlookQuote = /^\s*From:\s*\S/i.test(line) &&
+      lines.slice(i + 1, i + 6).filter((next) => /^\s*(?:Sent|Date|To|Subject):/i.test(next)).length >= 2;
+    const wrappedQuote = /^\s*On\s/i.test(line) && [2, 3].some((length) => /^\s*On\s.+\bwrote:\s*$/i.test(lines.slice(i, i + length).join(" ")));
+    if (QUOTE.test(line) || outlookQuote || wrappedQuote || SIGNATURE.test(line.trim())) break;
+    output.push(line);
+  }
+  return output.join("\n").trim();
+}
+
+/** @param {string} html */
+function htmlText(html) {
+  return html
+    .replace(/<(?:blockquote|div\b[^>]*(?:gmail_quote|gmail_signature|divRplyFwdMsg))\b[\s\S]*/i, "")
+    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+    .replace(/<br\b[^>]*>|<\/(?:p|div|li)>/gi, "\n")
+    .replace(/<[^>]*>/g, "")
+    .replace(/&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi, (entity) => {
+      const key = entity.slice(1, -1).toLowerCase();
+      if (key.startsWith("#")) {
+        const code = key.startsWith("#x") ? parseInt(key.slice(2), 16) : Number(key.slice(1));
+        return code >= 0 && code <= 0x10ffff ? String.fromCodePoint(code) : entity;
+      }
+      return ({ amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " })[key] ?? entity;
+    });
+}
+
+/** @param {string} value */
+export function senderAddresses(value) {
+  return new Set(value.toLowerCase().split(/[;,\s]+/).filter((address) => /^[^@<>\s]+@[^@<>\s]+\.[^@<>\s]+$/.test(address)));
+}
+
+/** @param {string} source */
+function* messages(source) {
+  let start = 0;
+  for (const match of source.matchAll(/^From [^\n]+\n/gm)) {
+    if (!MBOX_SEPARATOR.test(match[0])) continue;
+    if (match.index > start) yield source.slice(start, match.index);
+    start = match.index + match[0].length;
+  }
+  if (start < source.length) yield source.slice(start);
+}
+
+/** @param {string} source @param {Set<string>} addresses @param {number} [limit] */
+export async function parseSentMail(source, addresses, limit = 30) {
+  if (!addresses.size) throw new Error("Enter your sending email address to import only your messages.");
+  const normalized = source.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "");
+  const result = [];
+  const seen = new Set();
+  for (const raw of messages(normalized)) {
+    const email = await PostalMime.parse(raw.replace(/^>(?=>*From )/gm, ""));
+    if (!addresses.has(email.from?.address?.toLowerCase() ?? "")) continue;
+    const content = stripSentBody(email.text || htmlText(email.html || ""));
+    if (!content || seen.has(content)) continue;
+    seen.add(content);
+    result.push({ name: email.subject?.trim() || "Sent message", content });
+    if (result.length >= limit) break;
+  }
+  return result;
+}

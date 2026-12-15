@@ -25,6 +25,8 @@ pub struct GenerationMeta {
     pub accepted: bool,
     #[serde(default)]
     pub retried: bool,
+    #[serde(default)]
+    pub flagged_phrases: Vec<String>,
 }
 
 #[derive(Debug, Deserialize)]

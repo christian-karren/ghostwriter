@@ -7,17 +7,13 @@ import { useData } from "../_lib/DataProvider";
 import type { Settings } from "../_lib/types";
 import {
   Card,
-  FieldLabel,
-  Hint,
   PageHeader,
   SecondaryButton,
-  inputClass,
 } from "../_components/ui";
 
 export default function SettingsPage() {
   const { settings, refreshSettings } = useData();
   const [draft, setDraft] = useState<Settings>(settings);
-  const [revealKey, setRevealKey] = useState(false);
   const [saved, setSaved] = useState(false);
   const isDesktop = isTauriEnv();
 
@@ -35,71 +31,17 @@ export default function SettingsPage() {
       <PageHeader
         eyebrow="Settings"
         title="Your configuration"
-        description={
-          isDesktop ? (
-            <>
-              The Gemini API key is stored in your macOS Keychain. Everything else lives
-              on disk in your app data folder.
-            </>
-          ) : (
-            <>
-              Your samples, profile, and revisions live in this browser&apos;s storage.
-              Use the desktop app for filesystem access and Keychain-backed secrets.
-            </>
-          )
-        }
+        description={isDesktop
+          ? "Your writing data lives in your app data folder."
+          : "Your writing data lives in this browser’s storage."}
       />
 
-      <Card className="space-y-4">
-        <div className="flex items-baseline justify-between">
-          <div className="space-y-0.5">
-            <h2 className="text-[14px] font-medium tracking-tight2">Gemini API key</h2>
-            <p className="text-[12px] text-muted">
-              {isDesktop
-                ? "Required. Stored in macOS Keychain, never on disk."
-                : "Required. Stored in this browser. Use a key scoped just to Ghostwriter."}
-            </p>
-          </div>
-          {saved && (
-            <span className="inline-flex items-center gap-1.5 text-[11.5px] text-accent">
-              <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />
-              Saved
-            </span>
-          )}
-        </div>
-        <div className="space-y-1.5">
-          <FieldLabel htmlFor="api-key">Key</FieldLabel>
-          <div className="relative">
-            <input
-              id="api-key"
-              type={revealKey ? "text" : "password"}
-              value={draft.apiKey}
-              onChange={(e) => update({ apiKey: e.target.value.trim() })}
-              placeholder="AIza..."
-              spellCheck={false}
-              autoComplete="off"
-              className={`${inputClass} pr-16 font-mono text-[13px]`}
-            />
-            <button
-              onClick={() => setRevealKey((v) => !v)}
-              className="absolute right-2 top-1/2 -translate-y-1/2 px-2.5 py-1 rounded-md text-[11px] text-muted hover:text-foreground hover:bg-surface transition-colors"
-            >
-              {revealKey ? "Hide" : "Show"}
-            </button>
-          </div>
-        </div>
-        <Hint>
-          Get a free key at{" "}
-          <a
-            href="https://aistudio.google.com/apikey"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="text-foreground underline decoration-hairline-strong underline-offset-4 hover:decoration-accent"
-          >
-            aistudio.google.com/apikey
-          </a>
-          . Sign in with a Google account and click &ldquo;Create API key&rdquo;.
-        </Hint>
+      <Card className="space-y-2">
+        <h2 className="text-[14px] font-medium tracking-tight2">AI drafting</h2>
+        <p className="text-[12px] text-muted">
+          Ghostwriter sends your request and relevant writing samples to OpenAI through its proxy. You do not need an API key.
+        </p>
+        {saved && <span className="text-[11.5px] text-accent">Settings saved</span>}
       </Card>
 
       <Card className="space-y-4">
