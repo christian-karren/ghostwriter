@@ -202,7 +202,7 @@ export default function WritingStudio() {
       </div>}
       <div className={`studio-paper-wrap ${!hasDraft ? "is-empty" : ""}`}>
         <textarea ref={canvas} className="studio-paper" aria-label="Draft text" spellCheck value={draft.canvas} style={{ fontSize }}
-          onChange={(e) => { setSelection(null); edit(draft.id, (d) => ({ ...d, canvas: e.target.value, done: false, updatedAt: Date.now() })); }}
+          onChange={(e) => { setBlankId(draft.id); setSelection(null); edit(draft.id, (d) => ({ ...d, canvas: e.target.value, done: false, updatedAt: Date.now() })); }}
           onSelect={(e) => { const { selectionStart: start, selectionEnd: end } = e.currentTarget; setSelection(end > start ? { start, end } : null); }} />
       </div>
       <footer className="studio-document-footer"><div className="studio-counts">{countWords(draft.canvas).toLocaleString()} words{draft.format === "tweet" && <> · {Array.from(draft.canvas).length.toLocaleString()} characters</>}
