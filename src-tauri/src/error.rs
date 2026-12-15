@@ -23,6 +23,9 @@ pub enum AppError {
     #[error("{0}")]
     Drafting(&'static str),
 
+    #[error("{0}")]
+    Proxy(String),
+
     #[error("user edited file conflict: {0}")]
     UserEdited(String),
 }

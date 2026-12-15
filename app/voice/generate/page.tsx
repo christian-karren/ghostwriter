@@ -36,7 +36,6 @@ export default function WritingStudio() {
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [focus, setFocus] = useState(false);
   const [blankId, setBlankId] = useState<string | null>(null);
-  const [fontSize, setFontSize] = useState(19);
   const canvas = useRef<HTMLTextAreaElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const upload = useRef<HTMLInputElement>(null);
@@ -73,7 +72,7 @@ export default function WritingStudio() {
       });
       setSelection(null);
       if (["MAX_TOKENS", "LENGTH"].includes(result.finishReason.toUpperCase())) setError("The model stopped at its length limit. Your draft was kept; ask it to continue.");
-      else setFeedback(snapshot.canvas ? "Revision ready to review." : "Your draft is ready. Make it yours.");
+      else setFeedback(snapshot.canvas ? "Revision ready to review." : "");
     } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
     finally { requestInFlight.current = false; setBusyId(null); }
   }
@@ -112,7 +111,7 @@ export default function WritingStudio() {
         } else download(draft.canvas, exportName(draft.title));
       }
       finish(draft.id, action === "done");
-      setFeedback(action === "copy" ? "Copied." : action === "export" ? "Exported." : "Done. Saved on this device.");
+      setFeedback(action === "copy" ? "Copied." : action === "export" ? "Exported." : "Done.");
     } catch (error) { setError(action === "copy" ? "Could not copy. Select the text and copy with your keyboard, or export it instead." : error instanceof Error ? error.message : String(error)); }
   }
 
@@ -133,9 +132,9 @@ export default function WritingStudio() {
   const documentOpen = hasDraft || blankId === draft.id;
   const sourcesHref = `/voice/profiles?voice=${encodeURIComponent(draft.voiceId)}`;
   const controls = <div className="studio-format-row">
-    <label>Voice<select aria-label="Writing voice" value={draft.voiceId} disabled={hasDraft || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, voiceId: e.target.value }))}>
+    <label><select aria-label="Writing voice" value={draft.voiceId} disabled={hasDraft || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, voiceId: e.target.value }))}>
       {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
-    <label>Format<select aria-label="Writing format" value={draft.format} disabled={(hasDraft && !canClassifyArchive) || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, format: e.target.value as WritingFormat }))}>
+    <label><select aria-label="Writing format" value={draft.format} disabled={(hasDraft && !canClassifyArchive) || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, format: e.target.value as WritingFormat }))}>
       {FORMATS.map((f) => <option key={f.id} value={f.id}>{f.name}</option>)}</select></label>
   </div>;
 
@@ -155,8 +154,7 @@ export default function WritingStudio() {
       {documentOpen && <details className="studio-conversation"><summary>Conversation</summary><div className="studio-transcript" ref={transcript} aria-live="polite" aria-relevant="additions">
         {draft.turns.map((turn, i) => <div key={i} className={`studio-turn studio-turn-${turn.role}`}>
           <span className="studio-overline">{turn.role === "user" ? "You" : "Ghostwriter"}</span>
-          {turn.role === "user" ? <p>{turn.content}</p> : <><p>{i === 1 ? "Your draft is on the canvas. Edit it directly, or tell me what to change." : "I’ve proposed a revision. Review it on the canvas before applying."}</p>
-            <details><summary>See generated text</summary><p>{turn.content}</p></details></>}
+          <p>{turn.content}</p>
         </div>)}
         {busy && <p className="studio-drafting" role="status"><span className="studio-status-dot has-evidence" />Writing in your voice…</p>}
       </div></details>}
@@ -175,7 +173,6 @@ export default function WritingStudio() {
             <button type="submit" className="studio-send" disabled={!!busyId || uploading || !draft.composer.trim()} aria-label={selection ? "Revise selection" : hasDraft ? "Propose revision" : "Write draft"}>{busy ? "Writing…" : selection ? "Revise selection ↑" : hasDraft ? "Suggest edit ↑" : "Draft ↑"}</button></div>
         </form>
         <input ref={upload} className="sr-only" type="file" multiple accept=".pdf,.txt,.md,.markdown" onChange={(e) => { if (e.target.files) void attach(e.target.files); }} />
-        {selection && <p className="studio-composer-hint">Only the selected passage will be revised.</p>}
       </div>
       {!documentOpen && <div className="studio-brief-bottom"><button onClick={() => setBlankId(draft.id)}>Open a blank document</button>
         <details className="studio-starters"><summary>Starting points</summary>{STUDIO_STARTERS.map(({ format, instruction }) =>
@@ -185,13 +182,9 @@ export default function WritingStudio() {
 
     {documentOpen && <section className="studio-canvas" aria-label="Editable draft canvas">
       <header className="studio-document-header">{controls}
+        {selection && <button className="studio-focus-toggle" disabled={!!busyId} onClick={() => void requestDraft("Tighten this passage, keeping my meaning and voice.")}>Tighten selection</button>}
         <button className="studio-focus-toggle" aria-pressed={focus} onClick={() => setFocus(!focus)}>{focus ? "Show assistant" : "Focus"}</button>
       </header>
-      <div className="studio-document-toolbar"><div className="studio-document-tools"><span className="font-serif">Newsreader</span><span aria-hidden>│</span>
-        <button aria-label="Decrease text size" disabled={fontSize <= 15} onClick={() => setFontSize(Math.max(15, fontSize - 1))}>A−</button>
-        <button aria-label="Increase text size" disabled={fontSize >= 26} onClick={() => setFontSize(Math.min(26, fontSize + 1))}>A+</button>
-        {selection && <><span aria-hidden>│</span><button disabled={!!busyId} onClick={() => void requestDraft("Tighten this passage, keeping my meaning and voice.")}>Tighten selection</button></>}
-      </div><span className="studio-save-status" role="status">{saveError ? "Not saved" : "Saved on this device"}</span></div>
       {draft.suggestion && <div className="studio-revision" aria-label="Proposed revision"><div className="studio-section-heading"><strong>{draft.suggestion.selection ? "A revision to your selection" : "A proposed revision"}</strong><span>Your text is unchanged</span></div>
         <p className="studio-revision-instruction">{draft.suggestion.instruction}</p><div className="studio-revision-text">{draft.suggestion.text}</div>
         {draft.canvas !== draft.suggestion.base && <p className="studio-error">You’ve edited since this request. Discard and ask again to preserve your latest text.</p>}
@@ -201,7 +194,7 @@ export default function WritingStudio() {
         }}>Apply revision</button><button className="studio-button" onClick={() => edit(draft.id, (d) => ({ ...d, suggestion: undefined }))}>Keep my draft</button></div>
       </div>}
       <div className={`studio-paper-wrap ${!hasDraft ? "is-empty" : ""}`}>
-        <textarea ref={canvas} className="studio-paper" aria-label="Draft text" spellCheck value={draft.canvas} style={{ fontSize }}
+        <textarea ref={canvas} className="studio-paper" aria-label="Draft text" spellCheck value={draft.canvas} style={{ fontSize: 19 }}
           onChange={(e) => { setBlankId(draft.id); setSelection(null); edit(draft.id, (d) => ({ ...d, canvas: e.target.value, done: false, updatedAt: Date.now() })); }}
           onSelect={(e) => { const { selectionStart: start, selectionEnd: end } = e.currentTarget; setSelection(end > start ? { start, end } : null); }} />
       </div>

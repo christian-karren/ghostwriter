@@ -35,9 +35,7 @@ function Profiles() {
   const voiceId = params.get("voice");
 
   if (params.get("new") === "1") return <>
-    <Breadcrumb name="New profile" />
-    <header className="profiles-heading"><div><h1>New author profile</h1>
-      <p>Add writing by the author. The first saved source creates the profile.</p></div></header>
+    <header className="profiles-heading"><h1>New author profile</h1></header>
     <SampleImport targetVoice="new" onSaved={async (id, complete) => {
       await refreshSamples();
       if (complete) router.replace(profileHref(id));
@@ -47,10 +45,8 @@ function Profiles() {
   if (voiceId && ids.includes(voiceId)) return <ProfileDetail key={voiceId} voiceId={voiceId}
     voiceTab={params.get("tab") === "voice"} sources={samples.filter((s) => belongsTo(s, voiceId))} />;
   return <>
-    <header className="profiles-heading"><div><h1>Voice profiles</h1>
-      <p>Manage the writing each voice draws from.</p></div>
+    <header className="profiles-heading"><h1>Voice profiles</h1>
       <div className="profiles-actions">
-        <Link className="profiles-button profiles-quiet" href="/voice/blind-test">Blind Test</Link>
         <Link className="profiles-button" href={path + "?new=1"}>New author profile</Link>
       </div>
     </header>
@@ -60,16 +56,12 @@ function Profiles() {
         <div className="profiles-identity">
           <ProfileMark voiceId={id} />
           <div><Link className="profiles-name" href={profileHref(id)}>{profileName(id)}</Link>
-            <p className="profiles-meta">{id === "self" ? "Personal" : "Author"} · {documentCount(samples.filter((s) => belongsTo(s, id)).length)}</p></div>
+            <p className="profiles-meta">{documentCount(samples.filter((s) => belongsTo(s, id)).length)}</p></div>
         </div>
         <WriteButton voiceId={id} sources={samples.filter((s) => belongsTo(s, id))} />
       </li>)}
     </ul>
   </>;
-}
-
-function Breadcrumb({ name }: { name: string }) {
-  return <nav aria-label="Breadcrumb" className="profiles-crumb"><Link href={path}>Voice profiles</Link><span aria-hidden="true">/</span><span aria-current="page">{name}</span></nav>;
 }
 
 function ProfileMark({ voiceId }: { voiceId: string }) {
@@ -99,9 +91,8 @@ function ProfileDetail({ voiceId, voiceTab, sources }: { voiceId: string; voiceT
     router.push(profileHref(voiceId), { scroll: false });
   };
   return <>
-    <Breadcrumb name={name} />
     <header className="profiles-heading"><div className="profiles-identity"><ProfileMark voiceId={voiceId} />
-      <div><h1>{name}</h1><p>{voiceId === "self" ? "Personal" : "Author"} · {documentCount(sources.length)}</p></div>
+      <div><h1>{name}</h1><p>{documentCount(sources.length)}</p></div>
     </div><WriteButton voiceId={voiceId} sources={sources} primary /></header>
     <nav className="profiles-tabs" aria-label="Profile section">
       <Link aria-current={!voiceTab ? "page" : undefined} href={profileHref(voiceId)} scroll={false}>Documents</Link>
@@ -150,8 +141,7 @@ function Documents({ voiceId, sources, importing, setImporting, openId, setOpenI
         </div>
         {openId === source.id && <SourceEditor id={source.id} />}
       </li>;
-    })}</ul> : <div className="profiles-empty"><h2>No documents yet</h2>
-      <p>{voiceId === "self" ? "Add something you wrote." : `Add writing by ${profileName(voiceId)}.`}</p></div>}
+    })}</ul> : <div className="profiles-empty"><h2>No documents yet</h2></div>}
   </section>;
 }
 
@@ -236,7 +226,7 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
       <h2>{label[format]} evidence</h2>
       {examples.length ? <>
         <p className="profiles-meta">{documentCount(examples.length)} · {examples.reduce((total, source) => total + source.wordCount, 0).toLocaleString()} words</p>
-        {formatAnalysis ? <p className="profiles-prose">{formatAnalysis}</p> : <p className="profiles-meta">No saved analysis for these sources yet. You can still inspect the originals.</p>}
+        {formatAnalysis && <p className="profiles-prose">{formatAnalysis}</p>}
         <ul className="profiles-evidence-sources">{examples.map((source) => <li key={source.id}>
           <button onClick={() => selectDocument(source.id)}>{source.name} <span aria-hidden="true">↗</span></button>
         </li>)}</ul>
@@ -256,7 +246,7 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
             });
           }}>Forget</button></div>
         <details><summary>Example edit</summary><p className="profiles-prose"><strong>Before</strong> {entry.draft}</p><p className="profiles-prose"><strong>After</strong> {entry.rewrite}</p></details>
-      </li>)}</ul> : <p className="profiles-meta">No learned preferences for this format yet.</p>}
-    </div> : <p className="profiles-meta">Author style is based on source documents, not learned edits.</p>}
+      </li>)}</ul> : null}
+    </div> : null}
   </section>;
 }

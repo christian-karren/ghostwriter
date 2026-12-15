@@ -61,7 +61,7 @@ export function StudioSidebar() {
           {voices.filter((v) => v.name.toLowerCase().includes(search.toLowerCase())).map((v) => <Link key={v.id} href={`/voice/profiles?voice=${encodeURIComponent(v.id)}`} onClick={closeHistory}
             className={`studio-profile-link ${params.get("voice") === v.id ? "is-active" : ""}`} aria-current={params.get("voice") === v.id ? "page" : undefined}>
             <span className={`studio-profile-mark ${v.id === "self" ? "" : "is-author"}`}>{v.id === "self" ? "MY" : v.name.split(/\s+/).map((part) => Array.from(part)[0]).slice(0, 2).join("").toUpperCase()}</span>
-            <span><strong>{v.name}</strong><small>{samples.filter((s) => (s.voiceId ?? "self") === v.id).length} documents · {v.id === "self" ? "Personal" : "Author"}</small></span>
+            <span><strong>{v.name}</strong><small>{samples.filter((s) => (s.voiceId ?? "self") === v.id).length} documents</small></span>
           </Link>)}
         </> : <><p className="studio-overline">Drafts</p>
         {studio.state?.drafts.filter((d) => d.title.toLowerCase().includes(search.toLowerCase())).map((d) =>
