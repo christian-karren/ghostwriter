@@ -1,6 +1,17 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptSuggestion, emptyStudio, exportName, finishDraft, parseStudio, suggestionText } from "../app/voice/_lib/studioState.ts";
+import { acceptSuggestion, emptyStudio, exportName, finishDraft, parseStudio, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+
+test("starters keep typed context and select matching voice evidence format", () => {
+  const draft = emptyStudio().drafts[0];
+  const notes = "  Launch tomorrow.\nPlease mention the new search.\n";
+  const post = withStarter({ ...draft, composer: notes }, "tweet", "Make a short post");
+  assert.equal(post.composer, notes);
+  assert.equal(post.format, "tweet");
+  const blog = withStarter(draft, "blog", "Find the story");
+  assert.equal(blog.composer, "Find the story:\n\n");
+  assert.equal(blog.format, "blog");
+});
 
 test("selection revision preserves all text outside the exact selected span", () => {
   const base = "My opening. This part is wordy. My closing.";

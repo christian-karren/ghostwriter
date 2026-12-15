@@ -54,6 +54,11 @@ export function emptyStudio(): StudioState {
   return { version: 1, activeId: draft.id, drafts: [draft], jobs: [] };
 }
 
+/** Starters select a writing format without replacing someone's context dump. */
+export function withStarter(draft: StudioDraft, format: WritingFormat, instruction: string): StudioDraft {
+  return { ...draft, format, composer: draft.composer.trim() ? draft.composer : `${instruction}:\n\n`, updatedAt: Date.now() };
+}
+
 function isPair(value: unknown): value is EditPair {
   return !!value && typeof value === "object" &&
     typeof (value as EditPair).draft === "string" && typeof (value as EditPair).rewrite === "string";

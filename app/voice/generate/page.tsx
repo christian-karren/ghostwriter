@@ -10,7 +10,7 @@ import { generateText } from "../_lib/openai";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { listVoices } from "../_lib/storage";
 import { scrubForFormat } from "../_lib/styleGuard";
-import { acceptSuggestion, exportName, STUDIO_KEY } from "../_lib/studioState";
+import { acceptSuggestion, exportName, STUDIO_KEY, withStarter } from "../_lib/studioState";
 import type { CanvasSelection, WritingFormat } from "../_lib/types";
 import { countWords } from "../_lib/words";
 
@@ -143,8 +143,10 @@ export default function WritingStudio() {
       <div className="studio-transcript" ref={transcript} aria-live="polite" aria-relevant="additions">
         {draft.turns.length === 0 && <div className="studio-chat-empty"><span className="studio-spark" aria-hidden>✳</span><h2>Start anywhere.</h2>
           <p>Paste a thread, drop in your notes, or tell me the thing you can’t quite put into words.</p>
-          <div className="studio-starters">{["Turn these messy notes into an email", "Help me make a point in a short post", "Find the story in these ideas"].map((text) =>
-            <button key={text} onClick={() => { edit(draft.id, (d) => ({ ...d, composer: text + ":\n\n" })); composer.current?.focus(); }}>{text}<span aria-hidden>↗</span></button>)}</div>
+          <div className="studio-starters">{([
+            ["email", "Turn these messy notes into an email"], ["tweet", "Help me make a point in a short post"], ["blog", "Find the story in these ideas"],
+          ] as const).map(([format, text]) =>
+            <button key={format} disabled={hasDraft || !!busyId} onClick={() => { edit(draft.id, (d) => withStarter(d, format, text)); composer.current?.focus(); }}>{text}<span aria-hidden>↗</span></button>)}</div>
         </div>}
         {draft.turns.map((turn, i) => <div key={i} className={`studio-turn studio-turn-${turn.role}`}>
           <span className="studio-overline">{turn.role === "user" ? "You" : "Ghostwriter"}</span>
