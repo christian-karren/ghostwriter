@@ -111,8 +111,12 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
     setStatus(undefined);
     let saved = 0;
     try {
-      const existing = new Set((await hydrateSamples((await loadSamples()).filter((s) => (s.voiceId ?? "self") === voiceId)))
-        .map((s) => s.content.trim()));
+      const matching = (await loadSamples()).filter((s) => (s.voiceId ?? "self") === voiceId);
+      if (voice === "new" && matching.length) {
+        setVoices(await listVoices());
+        throw new Error("An author voice with this name already exists. Select it or enter a different name.");
+      }
+      const existing = new Set((await hydrateSamples(matching)).map((s) => s.content.trim()));
       for (const item of entries) {
         if (!existing.has(item.content.trim())) {
           await addSample({ name: item.name, kind: item.sent ? "sent" : voiceId === "self" ? "own" : "liked",
@@ -127,7 +131,13 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
       if (saved) await onSaved();
       setStatus({ text: saved ? `Saved ${saved} writing sample${saved === 1 ? "" : "s"}.` : "No new writing samples." });
     } catch (error) {
-      if (saved) await onSaved().catch(() => {});
+      if (saved) {
+        if (voice === "new") {
+          setVoice(voiceId);
+          await listVoices().then(setVoices).catch(() => {});
+        }
+        await onSaved().catch(() => {});
+      }
       setStatus({ error: true, text: error instanceof Error ? error.message : String(error) });
     } finally {
       setBusy(false);
