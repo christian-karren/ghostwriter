@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { buildScopedProfile, retrieveExamples, scopedSystemPrompt } from "../app/voice/_lib/scopedVoice.mjs";
+import { buildScopedProfile, isProfileStale, profileFingerprint, retrieveExamples, scopedSystemPrompt } from "../app/voice/_lib/scopedVoice.mjs";
 import { detectFormat, splitWriting } from "../app/voice/_lib/sampleImport.mjs";
 
 test("retrieval favors request terms, deduplicates and uses real source recency for ties", () => {
@@ -35,4 +35,15 @@ test("profile batches are bounded and only a changed format is rebuilt", async (
 test("mixed text can be split and classified without a model call", () => {
   const pieces = splitWriting("Hi Dana,\n\nThe mock report is ready.\n\n---\n\nA tiny placeholder post.\n\n---\n\n# Placeholder article\n\nA paragraph.");
   assert.deepEqual(pieces.map(detectFormat), ["email", "tweet", "blog"]);
+});
+
+test("formatting an existing sample invalidates a legacy profile with the same IDs", () => {
+  const legacy = { sampleIds: ["sample"] };
+  const unclassified = { id: "sample", kind: "own", contentHash: "same" };
+  assert.equal(isProfileStale(legacy, [unclassified]), false);
+  const classified = [{ ...unclassified, format: "email" }];
+  assert.equal(isProfileStale(legacy, classified), true);
+  const rebuilt = { ...legacy, sampleFingerprint: profileFingerprint(classified) };
+  assert.equal(isProfileStale(rebuilt, classified), false);
+  assert.equal(isProfileStale(rebuilt, [{ ...unclassified, format: "blog" }]), true);
 });

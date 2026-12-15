@@ -59,6 +59,16 @@ export function profileFingerprint(samples) {
   return JSON.stringify(samples.map((s) => [s.id, s.contentHash ?? s.content, sampleFormat(s)]).sort());
 }
 
+/** @param {{sampleFingerprint?: string, sampleIds: string[]}} profile @param {{id: string, voiceId?: string, contentHash?: string, format?: string, kind?: string}[]} samples */
+export function isProfileStale(profile, samples) {
+  const own = samples.filter((s) => (s.voiceId ?? "self") === "self");
+  if (profile.sampleFingerprint) return profile.sampleFingerprint !== profileFingerprint(own);
+  if (own.some(sampleFormat)) return true;
+  const currentIds = new Set(own.map((s) => s.id));
+  const profileIds = new Set(profile.sampleIds);
+  return currentIds.size !== profileIds.size || [...currentIds].some((id) => !profileIds.has(id));
+}
+
 /** @param {Exemplar[]} samples */
 export function measurements(samples) {
   const counts = samples.map(({ content }) => (content.match(WORD) ?? []).length).sort((a, b) => a - b);
