@@ -52,3 +52,17 @@ test("normalizes a standalone greeting after leading whitespace without removing
   assert.equal(applyEmailIdentity("\n  Hi Jo,\n\nI can take the early shift.", identity, "Reply to Jo."),
     "Hey Jo!\n\nI can take the early shift.\n\nBest,\nRiley");
 });
+
+test("keeps a bare last line unless it matches the selected sender", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nBest,\nRiley" }], "self");
+  assert.equal(applyEmailIdentity("Here’s my suggestion:\n\nNew York", identity),
+    "Here’s my suggestion:\n\nNew York\n\nBest,\nRiley");
+  assert.equal(applyEmailIdentity("I’ll send it.\n\nRiley", identity), "I’ll send it.\n\nBest,\nRiley");
+});
+
+test("replaces a multi-part name after an explicit closing marker", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "I’ll send it.\n\nBest,\nRiley" }], "self");
+  assert.equal(applyEmailIdentity("I’ll send it.\n\nBest,\nAlex Morgan Jr.", identity), "I’ll send it.\n\nBest,\nRiley");
+  assert.equal(applyEmailIdentity("I’ll send it.\n\nAlex Morgan Jr.", identity),
+    "I’ll send it.\n\nAlex Morgan Jr.\n\nBest,\nRiley");
+});
