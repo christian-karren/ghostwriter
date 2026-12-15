@@ -3,7 +3,7 @@
 import { useId, useRef, useState } from "react";
 import { addSample, hydrateSamples, isTauriEnv, listVoices, loadSamples } from "../_lib/storage";
 import { refreshScopedProfile } from "../_lib/profile";
-import { detectFormat, splitWriting } from "../_lib/sampleImport.mjs";
+import { authorSlug, detectFormat, splitWriting } from "../_lib/sampleImport.mjs";
 import { isMbox, parseSentMail, senderAddresses } from "../_lib/sentMail.mjs";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { FORMATS } from "../_lib/scopedVoice.mjs";
@@ -100,9 +100,12 @@ export function SampleImport({ onSaved, allowAuthors = true }: { onSaved: () => 
 
   async function save() {
     if (running.current) return;
-    const slug = name.trim().normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    const slug = authorSlug(name);
     const voiceId = voice === "new" ? `author:${slug}` : voice;
-    if (voice === "new" && !slug) return;
+    if (voice === "new" && !/[\p{L}\p{N}]/u.test(slug)) {
+      setStatus({ error: true, text: "Enter an author name containing a letter or number." });
+      return;
+    }
     running.current = true;
     setBusy(true);
     setStatus(undefined);

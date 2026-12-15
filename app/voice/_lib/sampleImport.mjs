@@ -1,3 +1,10 @@
+/** @param {string} name */
+export function authorSlug(name) {
+  return name.trim().normalize("NFKC").toLowerCase()
+    .replace(/\p{Script=Latin}+/gu, (word) => word.normalize("NFKD").replace(/\p{M}/gu, ""))
+    .replace(/[^\p{L}\p{M}\p{N}]+/gu, "-").replace(/^-|-$/g, "");
+}
+
 /** @param {string} text */
 export function detectFormat(text) {
   const trimmed = text.trim();
