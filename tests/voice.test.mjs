@@ -67,6 +67,14 @@ test("drops the unmarked thread after a Gmail top-post attribution", () => {
   assert.equal(stripSentBody("My reply\nOn Tuesday, Alex\nwrote:\nYour old message"), "My reply");
 });
 
+test("unescapes exactly one MBOX marker without losing the authored From line", async () => {
+  const source = "From me@example.com Sat Jan 1 12:00:00 2025\r\nFrom: me@example.com\r\n\r\n>From my side, Tuesday works.\r\n>>From a literal line.\r\n> a real quote\r\nSee you.";
+  for (const input of [source, new TextEncoder().encode(source)]) {
+    const [result] = await parseSentMail(input, senderAddresses("me@example.com"));
+    assert.equal(result.content, "From my side, Tuesday works.\n>From a literal line.\nSee you.");
+  }
+});
+
 test("flags phrase spans, em dashes and stock triplets without partial-word matches", () => {
   assert.deepEqual(
     flaggedPhrases("I hope this finds you well. Please don’t hesitate to delve into it — clear, concise, and actionable. Let's circle back."),
