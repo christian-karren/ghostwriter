@@ -59,6 +59,33 @@ test("possessive recipients remain literal names without admitting name substrin
   assert.throws(() => renderStructuredEmail(response, identity, "Reply to McTaylor. Use Dear."), /identity not supported/);
 });
 
+test("literal evidence follows non-spaced words without splitting compound names", () => {
+  const identity = inferEmailIdentity([], "self");
+  const japanese = email({ recipient: part("田中"), greetingPunctuation: "" });
+  assert.equal(renderStructuredEmail(JSON.stringify(japanese), identity, "田中さんに返信してください"), "田中\n\nTuesday works.");
+  for (const [name, fragments] of [
+    ["Anne-Marie", ["Anne", "Marie"]], ["Anne‐Marie", ["Anne", "Marie"]],
+    ["Anne‑Marie", ["Anne", "Marie"]], ["Gal·la", ["Gal", "la"]],
+  ]) {
+    const complete = email({ sender: part(name) });
+    assert.equal(renderStructuredEmail(JSON.stringify(complete), identity, `Sign as ${name}.`), `Tuesday works.\n\n${name}`);
+    for (const fragment of fragments) assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender: part(fragment) })), identity, `Sign as ${name}.`), /identity not supported/);
+  }
+});
+
+test("compact punctuation-delimited identity labels still ground literal values", () => {
+  const response = email({ salutation: part("Dear"), recipient: part("Anne"), greetingPunctuation: ",", sender: part("Riley") });
+  assert.equal(renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Greeting:Dear;To:Anne;Signature:Riley"), "Dear Anne,\n\nTuesday works.\n\nRiley");
+});
+
+test("Markdown connector punctuation delimits an exact recipient quote", () => {
+  const response = email({ recipient: part("Anne", "context"), greetingPunctuation: "," });
+  for (const marker of ["_", "__", "___"]) assert.equal(
+    renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Write a reply.", `Reply to ${marker}Anne${marker}.`),
+    "Anne,\n\nTuesday works.",
+  );
+});
+
 test("unsupported names, attached-context quotes and invented profile values reject rather than rewrite", () => {
   const identity = inferEmailIdentity([{ kind: "sent", content: "Ready.\n\nBest,\nMorgan" }], "self");
   for (const sender of [part("Riley"), part("Riley", "profile"), part("Morgan Riley", "profile")]) {

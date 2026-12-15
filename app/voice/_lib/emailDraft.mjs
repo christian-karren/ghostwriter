@@ -22,12 +22,25 @@ function containsQuote(/** @type {string} */ request, /** @type {string} */ quot
   const text = canonical(request);
   const literal = canonical(quote);
   if (!literal) return false;
+  // Check lexical boundaries across scripts without parsing identity intent.
+  const boundaries = new Set([0, text.length]);
+  for (const { index, segment } of new Intl.Segmenter(undefined, { granularity: "word" }).segment(text)) {
+    boundaries.add(index);
+    boundaries.add(index + segment.length);
+  }
   let index = text.indexOf(literal);
   while (index !== -1) {
     const before = text.slice(0, index);
     const after = text.slice(index + literal.length);
-    const possessive = /^'s(?=$|[^\p{L}\p{N}])/iu.test(after);
-    if (!/[\p{L}\p{N}]'?$/u.test(before) && (!/^'?[\p{L}\p{N}]/u.test(after) || possessive)) return true;
+    const possessive = /^'s(?=$|\p{Pc}|[^\p{ID_Continue}])/iu.test(after);
+    const insideCompound = /\p{ID_Continue}['\u2010\u2011-]$/u.test(before) ||
+      (!possessive && /^['\u2010\u2011-]\p{ID_Continue}/u.test(after));
+    // ICU can keep punctuation labels (To:Anne) in one segment; explicit
+    // delimiters remain valid, not word continuations like Catalan ·.
+    // Connector punctuation (Markdown underscores) delimits prose, not names.
+    const startsWord = boundaries.has(index) || !/(?=\P{Pc})\p{ID_Continue}$/u.test(before);
+    const endsWord = boundaries.has(index + literal.length) || !/^(?=\P{Pc})\p{ID_Continue}/u.test(after) || possessive;
+    if (!insideCompound && startsWord && endsWord) return true;
     index = text.indexOf(literal, index + 1);
   }
   return false;
