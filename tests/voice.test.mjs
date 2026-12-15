@@ -16,7 +16,7 @@ test("imports only the sender's authored text from MBOX", async () => {
   const message = (sender, subject, text) => `From: Writer <${sender}>\nSubject: ${subject}\n\n${text}\n`;
   const mbox = [
     message("other@example.com", "Incoming", "Never a sample"),
-    message("me@example.com", "Re: plans", "yep, works\n\nOn Monday another person\nwrote:\n> incoming text"),
+    message("me@example.com", "Re: plans", "yep, works\n\nOn Monday another person <other@example.com>\nwrote:\n> incoming text"),
     message("alias@example.com", "Quick note", "see you there\n\n-- \nA signature"),
     message("me@example.com", "Duplicate", "yep, works"),
   ].map((entry) => separator + entry).join("");
@@ -56,15 +56,20 @@ test("saved messages do not take up slots in the 30-message import cap", async (
 
 test("removes quoted lines and attribution without losing inline or bottom-posted text", () => {
   assert.equal(
-    stripSentBody("Top\nOn Monday, Other\nwrote:\n> first question\nMy answer\n>> second question\nAnother answer"),
+    stripSentBody("Top\nOn Monday, Other <other@example.com>\nwrote:\n> first question\nMy answer\n>> second question\nAnother answer"),
     "Top\nMy answer\nAnother answer",
   );
-  assert.equal(stripSentBody("On Monday, Other wrote:\n> What time?\nTuesday works."), "Tuesday works.");
+  assert.equal(stripSentBody("On Monday at 11:15, Other wrote:\n> What time?\nTuesday works."), "Tuesday works.");
 });
 
 test("drops the unmarked thread after a Gmail top-post attribution", () => {
-  assert.equal(stripSentBody("My reply\n\nOn Tuesday, Alex wrote:\n\nYour old message"), "My reply");
-  assert.equal(stripSentBody("My reply\nOn Tuesday, Alex\nwrote:\nYour old message"), "My reply");
+  assert.equal(stripSentBody("My reply\n\nOn Tuesday, May 5, 2026, Alex wrote:\n\nYour old message"), "My reply");
+  assert.equal(stripSentBody("My reply\nOn Tuesday, Alex <alex@example.com>\nwrote:\nYour old message"), "My reply");
+});
+
+test("keeps authored prose that resembles an email attribution", () => {
+  const text = "My summary\nOn the feedback form, Alex wrote:\nThe projector is broken.";
+  assert.equal(stripSentBody(text), text);
 });
 
 test("unescapes exactly one MBOX marker without losing the authored From line", async () => {
