@@ -8,7 +8,7 @@ import { useStudio } from "../_components/StudioProvider";
 import { inputClass, textareaClass } from "../_components/ui";
 import { useData } from "../_lib/DataProvider";
 import { readScopedProfile, refreshScopedProfile } from "../_lib/profile";
-import { profileHref, profileIds, profileName } from "../_lib/profileLibrary.mjs";
+import { profileDraftFormat, profileHref, profileIds, profileName } from "../_lib/profileLibrary.mjs";
 import { FORMATS, sampleFormat } from "../_lib/scopedVoice.mjs";
 import { deleteCorrection, deleteSample, hydrateSamples, readSample, updateSample } from "../_lib/storage";
 import { newDraft } from "../_lib/studioState";
@@ -59,7 +59,7 @@ function Profiles() {
           <div><Link className="profiles-name" href={profileHref(id)}>{profileName(id)}</Link>
             <p className="profiles-meta">{id === "self" ? "Personal" : "Author"} · {documentCount(samples.filter((s) => belongsTo(s, id)).length)}</p></div>
         </div>
-        <WriteButton voiceId={id} />
+        <WriteButton voiceId={id} sources={samples.filter((s) => belongsTo(s, id))} />
       </li>)}
     </ul>
   </>;
@@ -74,12 +74,12 @@ function ProfileMark({ voiceId }: { voiceId: string }) {
   return <span className="profiles-mark" aria-hidden="true">{initials}</span>;
 }
 
-function WriteButton({ voiceId, primary = false }: { voiceId: string; primary?: boolean }) {
+function WriteButton({ voiceId, sources, primary = false }: { voiceId: string; sources: SampleMeta[]; primary?: boolean }) {
   const studio = useStudio();
   const router = useRouter();
   return <button className={`profiles-button${primary ? " profiles-primary" : ""}`} disabled={!studio.state}
     aria-label={`Write with ${profileName(voiceId)}`} onClick={() => {
-      const draft = { ...newDraft(), voiceId };
+      const draft = { ...newDraft(profileDraftFormat(sources)), voiceId };
       studio.change((state) => ({ ...state, activeId: draft.id, drafts: [draft, ...state.drafts] }));
       router.push("/voice/generate");
     }}>Write <span aria-hidden="true">↗</span></button>;
@@ -99,7 +99,7 @@ function ProfileDetail({ voiceId, voiceTab, sources }: { voiceId: string; voiceT
     <Breadcrumb name={name} />
     <header className="profiles-heading"><div className="profiles-identity"><ProfileMark voiceId={voiceId} />
       <div><h1>{name}</h1><p>{voiceId === "self" ? "Personal" : "Author"} · {documentCount(sources.length)}</p></div>
-    </div><WriteButton voiceId={voiceId} primary /></header>
+    </div><WriteButton voiceId={voiceId} sources={sources} primary /></header>
     <nav className="profiles-tabs" aria-label="Profile section">
       <Link aria-current={!voiceTab ? "page" : undefined} href={profileHref(voiceId)} scroll={false}>Documents</Link>
       <Link aria-current={voiceTab ? "page" : undefined} href={profileHref(voiceId, "voice")} scroll={false}>Voice &amp; preferences</Link>
