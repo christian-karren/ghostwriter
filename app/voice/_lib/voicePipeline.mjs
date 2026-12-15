@@ -16,7 +16,13 @@ export function voiceExamples(samples, maximum, width) {
     .slice(0, maximum)
     .map(({ content }) => {
       const text = content.trim();
-      return text.length > width ? `${text.slice(0, width - 180)}\n[…]\n${text.slice(-160)}` : text;
+      if (text.length <= width) return text;
+      const splitsPair = (index) => (text.codePointAt(index - 1) ?? 0) > 0xffff;
+      const headEnd = width - 180;
+      const tailStart = text.length - 160;
+      const head = text.slice(0, headEnd - Number(splitsPair(headEnd)));
+      const tail = text.slice(tailStart + Number(splitsPair(tailStart)));
+      return `${head}\n[…]\n${tail}`;
     });
 }
 

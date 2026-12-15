@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "next dev --turbopack",
     "proxy": "node server/proxy.mjs",
-    "test": "node --test tests/*.test.mjs",
+    "test": "node --test tests/*.test.mjs tests/*.test.ts",
     "build": "next build",
     "build:web": "NEXT_PUBLIC_BASE_PATH=/ghostwriter next build && node scripts/sync-web-export.mjs",
     "start": "next start",
