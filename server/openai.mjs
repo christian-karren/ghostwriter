@@ -1,3 +1,5 @@
+import { EMAIL_RESPONSE_FORMAT } from "../shared/email-format.mjs";
+
 export const DEFAULT_MODEL = "gpt-4.1-mini";
 export const DEFAULT_RATES = { input: 0.40, output: 1.60 };
 
@@ -9,7 +11,7 @@ export class OpenAIHttpError extends Error {
 }
 
 export function createOpenAI({ key, model = DEFAULT_MODEL, fetchImpl = fetch }) {
-  return async function generate({ systemPrompt, userPrompt, messages, temperature, maxOutputTokens }) {
+  return async function generate({ systemPrompt, userPrompt, messages, temperature, maxOutputTokens, responseFormat }) {
     const response = await fetchImpl("https://api.openai.com/v1/chat/completions", {
       method: "POST",
       headers: { Authorization: `Bearer ${key}`, "Content-Type": "application/json" },
@@ -21,6 +23,7 @@ export function createOpenAI({ key, model = DEFAULT_MODEL, fetchImpl = fetch }) 
         ],
         temperature,
         max_completion_tokens: maxOutputTokens,
+        ...(responseFormat === "email" ? { response_format: EMAIL_RESPONSE_FORMAT } : {}),
       }),
       signal: AbortSignal.timeout(60_000),
     });

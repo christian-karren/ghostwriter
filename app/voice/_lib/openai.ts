@@ -3,7 +3,8 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ChatTurn } from "./types";
 import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
-import { applyEmailIdentity, hasDraftPlaceholder, type inferEmailIdentity } from "./emailIdentity.mjs";
+import { hasDraftPlaceholder, type inferEmailIdentity } from "./emailIdentity.mjs";
+import { renderStructuredEmail } from "./emailDraft.mjs";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
@@ -13,11 +14,12 @@ type TransportOptions = {
   systemPrompt: string;
   temperature?: number;
   maxOutputTokens?: number;
+  responseFormat?: "email";
 } & ({ userPrompt: string; messages?: never } | { messages: ChatTurn[]; userPrompt?: never });
 
 type GenerateOptions = TransportOptions & {
   styleRates?: ReturnType<typeof voicePatternRates>;
-  draftOutput?: { format?: "email" | "tweet" | "blog"; emailIdentity?: ReturnType<typeof inferEmailIdentity>; emailInstruction?: string };
+  draftOutput?: { format?: "email" | "tweet" | "blog"; emailIdentity?: ReturnType<typeof inferEmailIdentity>; emailInstruction?: string; emailContext?: string };
 };
 
 type GenerateResult = {
@@ -39,11 +41,11 @@ function deviceId() {
 }
 
 export async function generateText({ styleRates, draftOutput, ...request }: GenerateOptions): Promise<GenerateResult> {
-  const userInput = request.messages?.filter(({ role }) => role === "user").map(({ content }) => content).join("\n") ?? request.userPrompt;
   const send = async (input: TransportOptions) => {
-    const result = await sendOnce(input);
+    const result = await sendOnce(draftOutput?.emailIdentity ? { ...input, responseFormat: "email" } : input);
     if (!draftOutput) return result;
-    const text = draftOutput.emailIdentity ? applyEmailIdentity(result.text, draftOutput.emailIdentity, userInput, draftOutput.emailInstruction ?? userInput) : result.text;
+    if (draftOutput.emailIdentity && /^(length|max_tokens)$/i.test(result.finishReason)) throw new Error("The email was too long to finish. Your current draft is unchanged; ask for a shorter email.");
+    const text = draftOutput.emailIdentity ? renderStructuredEmail(result.text, draftOutput.emailIdentity, draftOutput.emailInstruction ?? "", draftOutput.emailContext) : result.text;
     if (hasDraftPlaceholder(text, draftOutput.format === "blog")) throw new Error("Draft contained placeholders. Your current draft is unchanged; try again with more detail.");
     return { ...result, text };
   };

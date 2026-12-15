@@ -1,4 +1,5 @@
 import { createOpenAI, DEFAULT_RATES, OpenAIHttpError } from "../openai.mjs";
+import { EMAIL_FORMAT_TOKENS } from "../../shared/email-format.mjs";
 
 const ROUTES = new Set(["/draft", "/profile", "/rewrite"]);
 const MAX_BYTES = 256 * 1024;
@@ -40,20 +41,20 @@ async function readInput(request) {
     let offset = 0;
     for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.byteLength; }
     const payload = JSON.parse(new TextDecoder().decode(bytes));
-    const { systemPrompt, userPrompt, messages, temperature = 0.7, maxOutputTokens = 2048 } = payload ?? {};
+    const { systemPrompt, userPrompt, messages, temperature = 0.7, maxOutputTokens = 2048, responseFormat } = payload ?? {};
     const valid = messages === undefined ? typeof userPrompt === "string" && !!userPrompt.trim() :
       userPrompt === undefined && Array.isArray(messages) && messages.at(-1)?.role === "user" && messages.every((turn) =>
         ["user", "assistant"].includes(turn?.role) && typeof turn.content === "string" && !!turn.content.trim());
-    if (typeof systemPrompt !== "string" || !systemPrompt.trim() || !valid ||
+    if (typeof systemPrompt !== "string" || !systemPrompt.trim() || !valid || (responseFormat !== undefined && responseFormat !== "email") ||
       !Number.isFinite(temperature) || temperature < 0 || temperature > 1 ||
       !Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 8192) return { status: 400 };
     return { input: { systemPrompt, ...(messages === undefined ? { userPrompt } :
-      { messages: messages.map(({ role, content }) => ({ role, content })) }), temperature, maxOutputTokens } };
+      { messages: messages.map(({ role, content }) => ({ role, content })) }), temperature, maxOutputTokens, ...(responseFormat ? { responseFormat } : {}) } };
   } catch { return { status: 400 }; }
 }
 
 export function estimate(input) {
-  return { input: encoder.encode(input.systemPrompt).length + 128 + (input.messages?.reduce((sum, turn) =>
+  return { input: encoder.encode(input.systemPrompt).length + 128 + (input.responseFormat === "email" ? EMAIL_FORMAT_TOKENS : 0) + (input.messages?.reduce((sum, turn) =>
     sum + encoder.encode(turn.content).length + 32, 0) ?? encoder.encode(input.userPrompt).length), output: input.maxOutputTokens };
 }
 

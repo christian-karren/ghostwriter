@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { createBudget } from "../server/budget.mjs";
 import { createOpenAI, DEFAULT_RATES } from "../server/openai.mjs";
 import { createProxy } from "../server/proxy.mjs";
+import { EMAIL_RESPONSE_FORMAT, EMAIL_FORMAT_TOKENS } from "../shared/email-format.mjs";
 
 test("accounts for pending reservations; actual token usage and UTC reset control the cap", () => {
   let utc = Date.UTC(2025, 0, 1, 23);
@@ -117,4 +118,9 @@ test("proxy validates and preserves multi-turn drafting input", async (t) => {
   assert.equal((await send({ messages: [{ role: "system", content: "Invalid" }, ...messages] })).status, 400);
   assert.deepEqual(upstream.map((request) => request.messages), [[{ role: "system", content: "Style" }, ...messages]]);
   assert.deepEqual(reservations, [{ input: 246, output: 50 }]);
+  assert.equal((await send({ messages, responseFormat: "email" })).status, 200);
+  assert.deepEqual(upstream.at(-1).response_format, EMAIL_RESPONSE_FORMAT);
+  assert.deepEqual(reservations.at(-1), { input: 246 + EMAIL_FORMAT_TOKENS, output: 50 });
+  assert.equal((await send({ messages, responseFormat: "arbitrary" })).status, 400);
+  assert.equal(upstream.length, 2);
 });
