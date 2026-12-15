@@ -49,3 +49,11 @@ test("strong email cues beat fenced code while standalone fenced code remains bl
   }
   assert.equal(detectFormat(code), "blog");
 });
+
+test("recognizes dated reply attributions without a year", () => {
+  for (const attribution of ["On Dec 1, Pat wrote:", "On Dec. 1, Pat wrote:", "On Monday at 8:30, Pat wrote:"]) {
+    const text = `Friday works.\n\n${attribution}\n> Old email`;
+    assert.equal(detectFormat(text), "email");
+    assert.equal(sampleImportContent(text, detectFormat(text)), "Friday works.");
+  }
+});

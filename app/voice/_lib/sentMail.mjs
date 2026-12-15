@@ -6,6 +6,11 @@ const ATTRIBUTION_DETAIL = /<[^<>\s@]+@[^<>\s@]+>|\b(?:19|20)\d{2}\b|\b\d{1,2}[:
 const SIGNATURE = /^(?:--(?:\s|$)|Sent from my\b|Get Outlook for\b|This (?:e-?mail|message) (?:and any attachments|is confidential)\b)/i;
 const MBOX_SEPARATOR = /^From (?:\S+@\S+|MAILER-DAEMON|-) (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}[^\r\n]*|\d{4}-\d{2}-\d{2}[^\r\n]*)\r?$/gim;
 
+/** @param {string} line */
+export function isReplyAttribution(line) {
+  return ATTRIBUTION.test(line) && ATTRIBUTION_DETAIL.test(line);
+}
+
 /** @param {string} source */
 export function isMbox(source) {
   return source.search(MBOX_SEPARATOR) !== -1;
@@ -25,7 +30,7 @@ export function stripSentBody(body, fromMbox = false) {
       const parts = lines.slice(i, i + length);
       if (parts.length !== length || parts.some((part) => /^\s*>/.test(part))) return false;
       const attribution = parts.join(" ");
-      return ATTRIBUTION.test(attribution) && ATTRIBUTION_DETAIL.test(attribution);
+      return isReplyAttribution(attribution);
     });
     if (attributionLines) {
       const firstQuotedLine = lines.slice(i + attributionLines).find((next) => next.trim());

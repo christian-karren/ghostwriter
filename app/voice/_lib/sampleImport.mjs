@@ -1,4 +1,4 @@
-import { stripSentBody } from "./sentMail.mjs";
+import { isReplyAttribution, stripSentBody } from "./sentMail.mjs";
 
 /** @param {string} name */
 export function authorSlug(name) {
@@ -12,7 +12,8 @@ export function detectFormat(text) {
   const trimmed = text.trim();
   if (/^#{1,6}\s/m.test(trimmed)) return "blog";
   if (/^(?:hi|hey|hello|dear)\b[^\n]*[,!:][ \t]*\r?\n/i.test(trimmed) ||
-    /^(?:From|To|Subject):\s|^On [^\n]*(?:<[^<>\s]+@[^<>\s]+>|\b\d{1,2}[:/]\d{2}\b|\b\d{4}\b)[^\n]*\bwrote:[ \t]*$|^(?:Sent from my\b|Get Outlook for\b)/im.test(trimmed)) return "email";
+    /^(?:From|To|Subject):\s|^(?:Sent from my\b|Get Outlook for\b)/im.test(trimmed) ||
+    trimmed.split(/\r?\n/).some(isReplyAttribution)) return "email";
   if (/^\s*```/m.test(trimmed)) return "blog";
   if (!/\n\s*\n|^\s*>/m.test(trimmed) && Array.from(trimmed).length <= 280) return "tweet";
   return "blog";
