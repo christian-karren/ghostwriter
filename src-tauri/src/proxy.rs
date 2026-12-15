@@ -27,7 +27,7 @@ pub fn configured_base_url() -> &'static str {
     option_env!("NEXT_PUBLIC_GHOSTWRITER_PROXY_URL")
         .map(str::trim)
         .filter(|value| !value.is_empty())
-        .unwrap_or(DEFAULT_PROXY_URL)
+        .unwrap_or(if cfg!(debug_assertions) { DEFAULT_PROXY_URL } else { "" })
 }
 
 pub fn validate_operation(operation: Option<&str>) -> AppResult<&'static str> {
@@ -42,6 +42,9 @@ pub fn validate_operation(operation: Option<&str>) -> AppResult<&'static str> {
 pub fn build_endpoint_url(base_url: &str, operation: Option<&str>) -> AppResult<Url> {
     let op = validate_operation(operation)?;
     let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(AppError::Proxy("Drafting service is not configured in this build.".into()));
+    }
     let mut url = Url::parse(trimmed)
         .map_err(|_| AppError::Proxy("Invalid Ghostwriter proxy URL.".into()))?;
 
@@ -197,6 +200,15 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::mpsc;
     use std::thread;
+
+    #[test]
+    fn unconfigured_service_fails_before_sending_private_writing() {
+        let error = build_endpoint_url("", Some("draft")).unwrap_err();
+        assert!(error.to_string().contains("not configured"));
+        if option_env!("NEXT_PUBLIC_GHOSTWRITER_PROXY_URL").is_none() {
+            assert_eq!(configured_base_url(), if cfg!(debug_assertions) { DEFAULT_PROXY_URL } else { "" });
+        }
+    }
 
     struct CapturedRequest {
         path: String,

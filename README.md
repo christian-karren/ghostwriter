@@ -13,7 +13,7 @@ npm ci
 npm run tauri:build
 ```
 
-The build writes `Ghostwriter.app` and a `.dmg` under `src-tauri/target/release/bundle/`. Open the disk image, drag **Ghostwriter** into **Applications**, and launch it. Desktop drafting uses the proxy configured at build time with `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL`, forwarding the same device identity and draft/profile/rewrite operations as the browser. No user API key is required. For local development, the default is `http://127.0.0.1:8787`; a distributed build needs a deployed HTTPS service. No hosted endpoint is deployed by this repository.
+The build writes `Ghostwriter.app` and a `.dmg` under `src-tauri/target/release/bundle/`. Open the disk image, drag **Ghostwriter** into **Applications**, and launch it. Desktop drafting uses the proxy configured at build time with `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL`, forwarding the same device identity and draft/profile/rewrite operations as the browser. No user API key is required. Debug builds default to `http://127.0.0.1:8787`; release builds without a configured service fail closed instead of sending private writing to a local listener. A distributed build needs a deployed HTTPS service. No hosted endpoint is deployed by this repository.
 
 **Settings → AI drafting → Optional OpenAI key** overrides the service with a direct OpenAI connection. That optional key stays in macOS Keychain. The override uses `gpt-4.1-mini`, with a $3.50 cumulative estimated spend cap and a 100-request / 200,000-token UTC-day cap persisted in app data.
 
