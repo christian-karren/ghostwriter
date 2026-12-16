@@ -78,6 +78,42 @@ mod tests {
             raw_filename("pasted-writing", &short_id_from(second), "txt"),
         );
     }
+
+    #[tokio::test]
+    async fn renamed_samples_replace_the_original_metadata_record() {
+        let root = DataRoot(std::env::temp_dir().join(format!("ghostwriter-rename-{}", Uuid::now_v7())));
+        root.ensure_all().await.unwrap();
+        for extracted in [None, Some("Extracted words".to_string())] {
+            let expected_text = extracted.clone().unwrap_or_else(|| "Original words".into());
+            let mime = if extracted.is_some() { "application/pdf" } else { "text/plain" };
+            let sample = add(&root, AddSampleInput {
+                name: "Original document".into(), kind: "file".into(),
+                voice_id: None, format: None, source_date: None,
+                bytes: b"Original words".to_vec(),
+                mime_type: Some(mime.into()),
+                extracted_text: extracted,
+            }).await.unwrap();
+            let metadata_path = find_meta_path_by_id(&root, &sample.id).await.unwrap();
+            for name in ["Renamed document", "Renamed again"] {
+                update(&root, &sample.id, UpdateSampleInput {
+                    name: Some(name.into()), text: None, format: Some("email".into()),
+                }).await.unwrap();
+                // The atomic commit must replace this record, not create a second
+                // one and rely on post-commit deletion to avoid duplicate IDs.
+                let committed = read_meta_at(&metadata_path).await.unwrap();
+                assert_eq!(committed.name, name);
+                assert_eq!(committed.format.as_deref(), Some("email"));
+                let records = list(&root).await.unwrap();
+                assert_eq!(records.iter().filter(|meta| meta.id == sample.id).count(), 1);
+                let loaded = read(&root, &sample.id).await.unwrap();
+                assert_eq!(loaded.meta.name, name);
+                assert_eq!(loaded.text, expected_text);
+            }
+            delete(&root, &sample.id).await.unwrap();
+            assert!(list(&root).await.unwrap().is_empty());
+        }
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
+    }
 }
 
 fn ext_from_mime_or_name(mime: Option<&str>, name: &str) -> String {
@@ -291,12 +327,9 @@ pub async fn update(root: &DataRoot, id: &str, input: UpdateSampleInput) -> AppR
     }
     meta.updated_at = now_ms();
 
-    let new_meta_name = meta_filename(&new_slug, &short);
-    let new_meta_abs = safe_join(&root.samples_meta(), &new_meta_name)?;
-    write_atomic(&new_meta_abs, &serde_json::to_vec_pretty(&meta)?).await?;
-    if new_meta_abs != meta_path && meta_path.exists() {
-        tokio::fs::remove_file(&meta_path).await.ok();
-    }
+    // Metadata is addressed by sample ID, not display name. Replace the existing
+    // record atomically so an exit after commit cannot leave a stale duplicate.
+    write_atomic(&meta_path, &serde_json::to_vec_pretty(&meta)?).await?;
     Ok(meta)
 }
 
