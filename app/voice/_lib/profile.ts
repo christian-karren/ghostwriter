@@ -26,6 +26,14 @@ function readCache(voiceId: VoiceId): ProfileCache | undefined {
   }
 }
 
+function writeCache(voiceId: VoiceId, value: ProfileCache) {
+  try {
+    localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify(value));
+  } catch {
+    // Keep the computed profile in memory even if browser storage is full or unavailable.
+  }
+}
+
 export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[]): Promise<ScopedProfile> {
   const cached = readScopedProfile(voiceId, samples);
   if (cached) return cached;
@@ -41,9 +49,9 @@ export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[]):
     const completed = saved?.complete === false ? saved.previous : saved;
     const previous = completed && { fingerprint: completed.fingerprint, profile: completed.profile };
     const profile = await buildScopedProfile(samples, generateText, saved?.profile, (partial) => {
-      localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint, profile: partial, complete: false, previous }));
+      writeCache(voiceId, { fingerprint, profile: partial, complete: false, previous });
     });
-    localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint, profile }));
+    writeCache(voiceId, { fingerprint, profile });
     return profile;
   })();
   pending.set(voiceId, run);

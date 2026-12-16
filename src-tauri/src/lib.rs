@@ -49,7 +49,11 @@ async fn generate_text(
     operation: Option<String>,
     device_id: Option<String>,
 ) -> AppResult<openai::GenerateResult> {
-    let key = secrets::openai_key()?;
+    let key = if cfg!(target_os = "macos") {
+        secrets::openai_key()?
+    } else {
+        None
+    };
     proxy::dispatch_generate(
         key,
         |api_key, validated| async move {

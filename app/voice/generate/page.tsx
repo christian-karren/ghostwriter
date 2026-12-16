@@ -116,7 +116,11 @@ export default function WritingStudio() {
   }
 
   if (loadError) return <div className="studio-recovery"><h1>Could not open this studio</h1><p role="alert">{loadError}</p>
-    <button className="studio-button" onClick={() => download(localStorage.getItem(STUDIO_KEY) ?? "", "ghostwriter-recovery.json")}>Export recovery copy</button></div>;
+    <button className="studio-button" onClick={() => {
+      let raw = "";
+      try { raw = localStorage.getItem(STUDIO_KEY) ?? ""; } catch { raw = ""; }
+      download(raw, "ghostwriter-recovery.json");
+    }}>Export recovery copy</button></div>;
   if (!draft) return <div className="studio-recovery">Opening your writing studio…</div>;
 
   const busy = busyId === draft.id;

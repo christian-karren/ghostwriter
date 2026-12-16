@@ -26,7 +26,13 @@ fn filename_for(c: &Correction) -> String {
     let ts = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(c.created_at)
         .unwrap_or_else(|| chrono::Utc::now())
         .format("%Y-%m-%dT%H-%M-%SZ");
-    let short = c.id.chars().take(8).collect::<String>();
+    let short: String = c
+        .id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
+    let short = if short.is_empty() { "id".to_string() } else { short };
     let slug = slug::slugify(if c.request.is_empty() { "correction" } else { c.request.as_str() });
     let trimmed: String = slug.chars().take(40).collect();
     let trimmed = trimmed.trim_end_matches('-');

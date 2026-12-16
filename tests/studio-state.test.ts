@@ -114,6 +114,12 @@ test("studio recovers drafts, pending suggestions, context and jobs without losi
   assert.deepEqual(restored, state);
   assert.throws(() => parseStudio('{"version":9}'), /kept intact/);
   assert.throws(() => parseStudio('{"version":1,"drafts":[]}'), /kept intact/);
+  assert.throws(() => parseStudio("null"), /kept intact/);
+  assert.throws(() => parseStudio("{bad json"), /kept intact/);
+  assert.throws(() => parseStudio('{"version":1,"drafts":[null],"jobs":[]}'), /kept intact/);
+  const badSelection = emptyStudio();
+  badSelection.drafts[0].suggestion = { base: "short", text: "edit", instruction: "tighten", selection: { start: 0, end: 99 } };
+  assert.throws(() => parseStudio(JSON.stringify(badSelection)), /kept intact/);
 });
 
 test("export names are safe, readable and don't contain path separators", () => {

@@ -117,6 +117,22 @@ test("a leading reply or forward subject can precede the greeting", () => {
   }
 });
 
+test("URL article extraction skips embedded script and style nodes", () => {
+  const node = (tag, childNodes, parent = null) => ({
+    nodeType: 1,
+    childNodes,
+    matches: (selector) => selector.split(", ").includes(tag),
+    parentElement: { closest: (selector) => selector === "li, blockquote" ? parent : null },
+  });
+  const paragraph = node("p", [
+    { nodeType: 3, textContent: "Real prose." },
+    node("script", [{ nodeType: 3, textContent: "window.track('x');" }]),
+    node("style", [{ nodeType: 3, textContent: ".ad { display: none; }" }]),
+  ]);
+  const article = { querySelectorAll: () => [paragraph], contains: (el) => el === paragraph };
+  assert.equal(articleContent(article), "Real prose.");
+});
+
 test("reimport compares cleaned email bodies against old samples with quotes and signatures", () => {
   const content = "Friday works.\n\n> Is Friday okay?\n\n-- \nPat";
   const incoming = sampleImportContent(content, "email");

@@ -87,7 +87,7 @@ export async function consolidateDigest(opts: {
 
   const allLessons = corrections
     .filter((c) => !c.format && (c.voiceId ?? "self") === "self")
-    .slice(-25)
+    .slice(0, 25)
     .flatMap((c) => c.lessons)
     .filter((l) => l.trim().length > 0);
 

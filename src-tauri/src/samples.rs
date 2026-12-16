@@ -128,6 +128,13 @@ fn meta_filename(slug: &str, short_id: &str) -> String {
     format!("{slug}-{short_id}.json")
 }
 
+fn resolve_sample_file(dir: &Path, rel: &str, prefix: &str) -> AppResult<PathBuf> {
+    let filename = rel
+        .strip_prefix(prefix)
+        .ok_or_else(|| AppError::Invalid(format!("unsafe sample path: {rel}")))?;
+    safe_join(dir, filename)
+}
+
 async fn read_meta_at(path: &Path) -> AppResult<SampleMeta> {
     let bytes = tokio::fs::read(path).await?;
     let meta: SampleMeta = serde_json::from_slice(&bytes)?;
@@ -141,7 +148,9 @@ async fn find_meta_path_by_id(root: &DataRoot, id: &str) -> AppResult<PathBuf> {
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        let meta = read_meta_at(&path).await?;
+        let Ok(meta) = read_meta_at(&path).await else {
+            continue;
+        };
         if meta.id == id {
             return Ok(path);
         }
@@ -161,7 +170,9 @@ pub async fn list(root: &DataRoot) -> AppResult<Vec<SampleMeta>> {
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        metas.push(read_meta_at(&path).await?);
+        if let Ok(meta) = read_meta_at(&path).await {
+            metas.push(meta);
+        }
     }
     metas.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(metas)
@@ -171,9 +182,9 @@ pub async fn read(root: &DataRoot, id: &str) -> AppResult<SamplePayload> {
     let meta_path = find_meta_path_by_id(root, id).await?;
     let meta = read_meta_at(&meta_path).await?;
     let text_path = if let Some(ref ep) = meta.extracted_path {
-        root.0.join(ep)
+        resolve_sample_file(&root.samples_extracted(), ep, "samples/extracted/")?
     } else {
-        root.0.join(&meta.raw_path)
+        resolve_sample_file(&root.samples_raw(), &meta.raw_path, "samples/raw/")?
     };
     let text = tokio::fs::read_to_string(&text_path).await?;
     Ok(SamplePayload { meta, text })
@@ -240,7 +251,7 @@ pub async fn update(root: &DataRoot, id: &str, input: UpdateSampleInput) -> AppR
     let new_raw_name = raw_filename(&new_slug, &short, &meta.ext);
     let new_raw_rel = format!("samples/raw/{new_raw_name}");
     let new_raw_abs = safe_join(&root.samples_raw(), &new_raw_name)?;
-    let old_raw_abs = root.0.join(&meta.raw_path);
+    let old_raw_abs = resolve_sample_file(&root.samples_raw(), &meta.raw_path, "samples/raw/")?;
 
     if let Some(text) = input.text {
         if meta.extracted_path.is_some() {
@@ -264,7 +275,8 @@ pub async fn update(root: &DataRoot, id: &str, input: UpdateSampleInput) -> AppR
         let new_ext_name = extracted_filename(&new_slug, &short);
         let new_ext_rel = format!("samples/extracted/{new_ext_name}");
         let new_ext_abs = safe_join(&root.samples_extracted(), &new_ext_name)?;
-        let old_ext_abs = root.0.join(old_ext_rel);
+        let old_ext_abs =
+            resolve_sample_file(&root.samples_extracted(), old_ext_rel, "samples/extracted/")?;
         if new_ext_abs != old_ext_abs && old_ext_abs.exists() {
             tokio::fs::rename(&old_ext_abs, &new_ext_abs).await?;
             meta.extracted_path = Some(new_ext_rel);
@@ -281,22 +293,22 @@ pub async fn update(root: &DataRoot, id: &str, input: UpdateSampleInput) -> AppR
 
     let new_meta_name = meta_filename(&new_slug, &short);
     let new_meta_abs = safe_join(&root.samples_meta(), &new_meta_name)?;
+    write_atomic(&new_meta_abs, &serde_json::to_vec_pretty(&meta)?).await?;
     if new_meta_abs != meta_path && meta_path.exists() {
         tokio::fs::remove_file(&meta_path).await.ok();
     }
-    write_atomic(&new_meta_abs, &serde_json::to_vec_pretty(&meta)?).await?;
     Ok(meta)
 }
 
 pub async fn delete(root: &DataRoot, id: &str) -> AppResult<()> {
     let meta_path = find_meta_path_by_id(root, id).await?;
     let meta = read_meta_at(&meta_path).await?;
-    let raw_abs = root.0.join(&meta.raw_path);
+    let raw_abs = resolve_sample_file(&root.samples_raw(), &meta.raw_path, "samples/raw/")?;
     if raw_abs.exists() {
         tokio::fs::remove_file(&raw_abs).await.ok();
     }
     if let Some(ep) = meta.extracted_path {
-        let abs = root.0.join(&ep);
+        let abs = resolve_sample_file(&root.samples_extracted(), &ep, "samples/extracted/")?;
         if abs.exists() {
             tokio::fs::remove_file(&abs).await.ok();
         }
