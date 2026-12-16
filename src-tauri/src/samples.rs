@@ -304,11 +304,18 @@ pub async fn delete(root: &DataRoot, id: &str) -> AppResult<()> {
     let meta_path = find_meta_path_by_id(root, id).await?;
     let meta = read_meta_at(&meta_path).await?;
     let raw_abs = resolve_sample_file(&root.samples_raw(), &meta.raw_path, "samples/raw/")?;
+    let extracted_abs = match meta.extracted_path.as_deref() {
+        Some(ep) => Some(resolve_sample_file(
+            &root.samples_extracted(),
+            ep,
+            "samples/extracted/",
+        )?),
+        None => None,
+    };
     if raw_abs.exists() {
         tokio::fs::remove_file(&raw_abs).await.ok();
     }
-    if let Some(ep) = meta.extracted_path {
-        let abs = resolve_sample_file(&root.samples_extracted(), &ep, "samples/extracted/")?;
+    if let Some(abs) = extracted_abs {
         if abs.exists() {
             tokio::fs::remove_file(&abs).await.ok();
         }
