@@ -29,7 +29,11 @@ export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLock
     return () => document.removeEventListener("pointerdown", outside);
   }, [menu]);
 
-  return <div className="studio-composer-tools" ref={root} onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) setMenu(null); }} onKeyDown={(event) => {
+  return <div className="studio-composer-tools" ref={root} onBlur={(event) => {
+    // Safari may blur to no element before clicking an internal button.
+    // Outside pointer events already dismiss the menu; only close for a known focus target.
+    if (event.relatedTarget && !event.currentTarget.contains(event.relatedTarget)) setMenu(null);
+  }} onKeyDown={(event) => {
     if (!menu) return;
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
     if (event.key === "ArrowDown" || event.key === "ArrowUp") {
