@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import { Suspense, useEffect, useId, useState } from "react";
 import { SampleImport } from "../_components/SampleImport";
+import { Icon, IconButton } from "../_components/Icon";
 import { useStudio } from "../_components/StudioProvider";
 import { inputClass, textareaClass } from "../_components/ui";
 import { useData } from "../_lib/DataProvider";
@@ -47,7 +48,7 @@ function Profiles() {
   return <>
     <header className="profiles-heading"><h1>Voice profiles</h1>
       <div className="profiles-actions">
-        <Link className="profiles-button" href={path + "?new=1"}>New author profile</Link>
+        <Link className="studio-icon" aria-label="New author profile" title="New author profile" href={path + "?new=1"}><Icon name="plus" /></Link>
       </div>
     </header>
     {voiceId && <p className="profiles-empty" role="status">That profile has no saved sources or could not be found.</p>}
@@ -66,18 +67,19 @@ function Profiles() {
 
 function ProfileMark({ voiceId }: { voiceId: string }) {
   const initials = profileName(voiceId).split(/\s+/).filter(Boolean).slice(0, 2).map((part) => Array.from(part)[0]).join("");
-  return <span className="profiles-mark" aria-hidden="true">{initials}</span>;
+  return <span className="profiles-mark" aria-hidden="true">{voiceId === "self" ? <Icon name="user" size={19} /> : initials}</span>;
 }
 
 function WriteButton({ voiceId, sources, primary = false }: { voiceId: string; sources: SampleMeta[]; primary?: boolean }) {
   const studio = useStudio();
   const router = useRouter();
-  return <button className={`profiles-button${primary ? " profiles-primary" : ""}`} disabled={!studio.state}
+  return <button className={`profiles-button studio-icon${primary ? " profiles-primary" : ""}`} disabled={!studio.state}
+    title={`Write with ${profileName(voiceId)}`}
     aria-label={`Write with ${profileName(voiceId)}`} onClick={() => {
       const draft = { ...newDraft(profileDraftFormat(sources)), voiceId };
       studio.change((state) => ({ ...state, activeId: draft.id, drafts: [draft, ...state.drafts] }));
       router.push("/voice/generate");
-    }}>Write <span aria-hidden="true">↗</span></button>;
+    }}><Icon name="pen" /></button>;
 }
 
 function ProfileDetail({ voiceId, voiceTab, sources }: { voiceId: string; voiceTab: boolean; sources: SampleMeta[] }) {
@@ -95,18 +97,19 @@ function ProfileDetail({ voiceId, voiceTab, sources }: { voiceId: string; voiceT
       <div><h1>{name}</h1><p>{documentCount(sources.length)}</p></div>
     </div><WriteButton voiceId={voiceId} sources={sources} primary /></header>
     <nav className="profiles-tabs" aria-label="Profile section">
-      <Link aria-current={!voiceTab ? "page" : undefined} href={profileHref(voiceId)} scroll={false}>Documents</Link>
-      <Link aria-current={voiceTab ? "page" : undefined} href={profileHref(voiceId, "voice")} scroll={false}>Voice &amp; preferences</Link>
+      <Link aria-label="Documents" title="Documents" aria-current={!voiceTab ? "page" : undefined} href={profileHref(voiceId)} scroll={false}><Icon name="folder" /></Link>
+      <Link aria-label="Voice & preferences" title="Voice & preferences" aria-current={voiceTab ? "page" : undefined} href={profileHref(voiceId, "voice")} scroll={false}><Icon name="style" /></Link>
+      <IconButton className="profiles-tab-add" label={importing ? "Close import" : "Add writing"} icon={importing ? "close" : "clip"} aria-expanded={importing} onClick={() => { setImporting(!importing); if (voiceTab) router.push(profileHref(voiceId)); }} />
     </nav>
     <div hidden={voiceTab}>
-      <Documents voiceId={voiceId} sources={sources} importing={importing} setImporting={setImporting} openId={openId} setOpenId={setOpenId} />
+      <Documents voiceId={voiceId} sources={sources} importing={importing} openId={openId} setOpenId={setOpenId} />
     </div>
     {voiceTab && <Evidence voiceId={voiceId} sources={sources} selectDocument={selectDocument} />}
   </>;
 }
 
-function Documents({ voiceId, sources, importing, setImporting, openId, setOpenId }: {
-  voiceId: string; sources: SampleMeta[]; importing: boolean; setImporting: (value: boolean) => void;
+function Documents({ voiceId, sources, importing, openId, setOpenId }: {
+  voiceId: string; sources: SampleMeta[]; importing: boolean;
   openId?: string; setOpenId: (id?: string) => void;
 }) {
   const { refreshSamples } = useData();
@@ -123,9 +126,6 @@ function Documents({ voiceId, sources, importing, setImporting, openId, setOpenI
     finally { setRemoving(false); }
   }
   return <section className="profiles-section" aria-label="Documents">
-    <div className="profiles-toolbar">
-      <button className="profiles-button" aria-expanded={importing} onClick={() => setImporting(!importing)}>{importing ? "Close import" : "+ Add writing"}</button>
-    </div>
     {importing && <SampleImport targetVoice={voiceId} onSaved={refreshSamples} />}
     {error && <p className="profiles-error" role="alert">{error}</p>}
     {sources.length ? <ul className="profiles-list">{sources.map((source) => {
@@ -134,10 +134,10 @@ function Documents({ voiceId, sources, importing, setImporting, openId, setOpenI
         <div className="profiles-row">
           <button className="profiles-source" aria-expanded={openId === source.id}
             onClick={() => setOpenId(openId === source.id ? undefined : source.id)}>
-            <span aria-hidden="true" className="profiles-document-icon">▤</span>
+            <span aria-hidden="true" className="profiles-document-icon"><Icon name={format ?? "blog"} size={19} /></span>
             <span><strong>{source.name}</strong><small className="profiles-meta">{format ? label[format] : "Unclassified"} · {source.wordCount.toLocaleString()} words</small></span>
           </button>
-          <button className="profiles-button profiles-quiet" disabled={removing} aria-label={`Remove ${source.name}`} onClick={() => void remove(source)}>Remove</button>
+          <IconButton disabled={removing} label={`Remove ${source.name}`} icon="trash" onClick={() => void remove(source)} />
         </div>
         {openId === source.id && <SourceEditor id={source.id} />}
       </li>;
