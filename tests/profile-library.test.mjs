@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { profileDraftFormat, profileHref, profileIds, profileName } from "../app/voice/_lib/profileLibrary.mjs";
+import { draftVoiceOptions, profileDraftFormat, profileHref, profileIds, profileName } from "../app/voice/_lib/profileLibrary.mjs";
 
 test("the profile library contains My voice and only authors with saved sources", () => {
   assert.deepEqual(profileIds([]), ["self"]);
@@ -18,4 +18,13 @@ test("profile drafts default to a format with sources and prefer email", () => {
   assert.equal(profileDraftFormat([{ format: "blog" }, { kind: "sent" }]), "email");
   assert.equal(profileDraftFormat([{ kind: "liked" }]), "email");
   assert.equal(profileDraftFormat([]), "email");
+});
+
+test("the voice selector keeps an author draft's scope after its last source is deleted", () => {
+  const voiceId = "author:ann-example";
+  assert.deepEqual(draftVoiceOptions([{ voiceId }], voiceId).at(-1), { id: voiceId, name: "Ann Example" });
+  assert.deepEqual(draftVoiceOptions([], voiceId), [
+    { id: "self", name: "My voice" }, { id: voiceId, name: "Ann Example (no sources)" },
+  ]);
+  assert.deepEqual(draftVoiceOptions([], "self"), [{ id: "self", name: "My voice" }]);
 });

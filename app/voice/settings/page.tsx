@@ -79,7 +79,12 @@ export default function SettingsPage() {
   const { settings, refreshSettings } = useData();
   const [draft, setDraft] = useState<Settings>(settings);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [isDesktop, setIsDesktop] = useState(false);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
 
   useEffect(() => {
     setIsDesktop(isTauriEnv());
@@ -88,10 +93,15 @@ export default function SettingsPage() {
   async function update(patch: Partial<Settings>) {
     const next = { ...draft, ...patch };
     setDraft(next);
-    await saveSettings(next);
-    await refreshSettings();
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 1200);
+    setSaveError("");
+    try {
+      await saveSettings(next);
+      await refreshSettings();
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 1200);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Could not save settings.");
+    }
   }
 
   return (
@@ -109,6 +119,7 @@ export default function SettingsPage() {
         <p className="text-[12px] text-muted">Drafting uses Ghostwriter’s service. No API key needed.</p>
         {isDesktop && <details><summary className="text-[12px] cursor-pointer">Optional OpenAI key</summary><OpenAIKeySettings /></details>}
         {saved && <span className="text-[11.5px] text-accent">Settings saved</span>}
+        {saveError && <p role="alert" className="text-[12px] text-muted">{saveError}</p>}
       </Card>
 
       <Card className="space-y-4">
@@ -150,7 +161,16 @@ export default function SettingsPage() {
             </p>
           </div>
           <div>
-            <SecondaryButton onClick={openDataDir}>Open data folder</SecondaryButton>
+            <SecondaryButton
+              onClick={() => {
+                setSaveError("");
+                void openDataDir().catch((error) => {
+                  setSaveError(error instanceof Error ? error.message : "Could not open data folder.");
+                });
+              }}
+            >
+              Open data folder
+            </SecondaryButton>
           </div>
         </Card>
       )}
@@ -171,6 +191,7 @@ export default function SettingsPage() {
                 window.open(
                   "https://github.com/christian-karren/ghostwriter/releases/latest",
                   "_blank",
+                  "noopener,noreferrer",
                 );
               }}
             >

@@ -7,6 +7,7 @@ import { buildScopedProfile, profileFingerprint, sampleFormat } from "./scopedVo
 export { isProfileStale } from "./scopedVoice.mjs";
 
 const pending = new Map<VoiceId, Promise<ScopedProfile>>();
+const memoryCache = new Map<VoiceId, ProfileCache>();
 type ScopedProfile = Awaited<ReturnType<typeof buildScopedProfile>>;
 type CompletedCache = { fingerprint: string; profile: ScopedProfile };
 type ProfileCache = CompletedCache & { complete?: boolean; previous?: CompletedCache };
@@ -19,10 +20,21 @@ export function readScopedProfile(voiceId: VoiceId, samples: SampleMeta[]): Scop
 }
 
 function readCache(voiceId: VoiceId): ProfileCache | undefined {
+  const fallback = memoryCache.get(voiceId);
+  if (fallback) return fallback;
   try {
     return JSON.parse(localStorage.getItem(`gw.voice-profile.v2:${voiceId}`) ?? "null") ?? undefined;
   } catch {
     return undefined;
+  }
+}
+
+function writeCache(voiceId: VoiceId, value: ProfileCache) {
+  try {
+    localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify(value));
+    memoryCache.delete(voiceId);
+  } catch {
+    memoryCache.set(voiceId, value);
   }
 }
 
@@ -41,9 +53,9 @@ export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[]):
     const completed = saved?.complete === false ? saved.previous : saved;
     const previous = completed && { fingerprint: completed.fingerprint, profile: completed.profile };
     const profile = await buildScopedProfile(samples, generateText, saved?.profile, (partial) => {
-      localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint, profile: partial, complete: false, previous }));
+      writeCache(voiceId, { fingerprint, profile: partial, complete: false, previous });
     });
-    localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify({ fingerprint, profile }));
+    writeCache(voiceId, { fingerprint, profile });
     return profile;
   })();
   pending.set(voiceId, run);

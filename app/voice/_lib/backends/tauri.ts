@@ -83,7 +83,10 @@ export async function loadSettings(): Promise<Settings> {
   return {
     ...DEFAULT_SETTINGS,
     temperature:
-      typeof base.temperature === "number"
+      typeof base.temperature === "number" &&
+      Number.isFinite(base.temperature) &&
+      base.temperature >= 0 &&
+      base.temperature <= 1
         ? base.temperature
         : DEFAULT_SETTINGS.temperature,
     onboardingComplete: base.onboardingComplete ?? false,

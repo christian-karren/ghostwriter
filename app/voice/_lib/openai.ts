@@ -5,9 +5,25 @@ import type { ChatTurn } from "./types";
 import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
 import { hasDraftPlaceholder, type inferEmailIdentity } from "./emailIdentity.mjs";
 import { renderStructuredEmail } from "./emailDraft.mjs";
+import { MAX_BODY_BYTES } from "../../../shared/request-limits.mjs";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
+
+function validatedProxyUrl(operation: string): string {
+  let url: URL;
+  try {
+    url = new URL(BASE_URL);
+  } catch {
+    throw new Error("Invalid Ghostwriter proxy URL.");
+  }
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname.toLowerCase());
+  const allowed = (url.protocol === "https:" && Boolean(url.hostname)) || (url.protocol === "http:" && loopback);
+  if (!allowed || url.username || url.password || url.search || url.hash) {
+    throw new Error("Ghostwriter proxy URL must use HTTPS (or HTTP on localhost).");
+  }
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}/${operation}`;
+}
 
 type TransportOptions = {
   operation?: "draft" | "profile" | "rewrite";
@@ -55,6 +71,10 @@ export async function generateText({ styleRates, draftOutput, ...request }: Gene
 }
 
 async function sendOnce({ operation = "draft", ...request }: TransportOptions): Promise<GenerateResult> {
+  const body = JSON.stringify(request);
+  if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) {
+    throw new Error(`This request exceeds Ghostwriter’s ${MAX_BODY_BYTES / 1024} KiB limit. Shorten your instructions or draft, or remove some attached context.`);
+  }
   if (isTauri()) {
     try {
       return await invoke<GenerateResult>("generate_text", { input: request, operation, deviceId: deviceId() });
@@ -67,10 +87,12 @@ async function sendOnce({ operation = "draft", ...request }: TransportOptions): 
   const device = deviceId();
   if (device) headers["X-Ghostwriter-Device"] = device;
 
-  const response = await fetch(`${BASE_URL}/${operation}`, {
+  const response = await fetch(validatedProxyUrl(operation), {
     method: "POST",
     headers,
-    body: JSON.stringify(request),
+    cache: "no-store",
+    redirect: "error",
+    body,
   }).catch(() => {
     throw new Error("Could not reach the Ghostwriter proxy. Check that it is running.");
   });

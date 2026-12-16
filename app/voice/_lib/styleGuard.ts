@@ -1,8 +1,15 @@
 import type { WritingFormat } from "./types";
 
 function scrubMarkdown(text: string): string {
+  const destinations: string[] = [];
+  let marker = "\uFDD0";
+  while (text.includes(marker)) marker += "x";
+  const prose = text.replace(/\[([^[\]\n]+)\]\((<[^<>\n]+>|(?:[^\s()]|\([^()\n]*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g, (_, label: string, destination: string) => {
+    const url = destination.startsWith("<") ? destination.slice(1, -1) : destination;
+    return `${label} (${marker}${destinations.push(url) - 1}${marker})`;
+  });
   return (
-    text
+    prose
       // bold: **text** or __text__
       .replace(/\*\*(.+?)\*\*/g, "$1")
       .replace(/__(.+?)__/g, "$1")
@@ -13,8 +20,7 @@ function scrubMarkdown(text: string): string {
       .replace(/^\s*#{1,6}\s+/gm, "")
       // blockquote markers: leading ">"
       .replace(/^\s*>\s?/gm, "")
-      // inline links: [text](url) -> text
-      .replace(/\[([^\]]+)\]\(([^)]+)\)/g, "$1")
+      .replace(new RegExp(`${marker}(\\d+)${marker}`, "g"), (_, index: string) => destinations[Number(index)])
   );
 }
 

@@ -14,6 +14,18 @@ test("draft history retains recent turns chronologically and bounds multibyte dr
   assert.ok(bounded.reduce((size, turn) => size + Buffer.byteLength(turn.content) + 32, 0) <= 8192);
 });
 
+test("draft history skips empty or whitespace-only turns", () => {
+  const history = [
+    { role: "user", content: "Write an email." },
+    { role: "assistant", content: "   \n  " },
+    { role: "user", content: "Make it shorter." },
+  ];
+  assert.deepEqual(boundedDraftHistory(history), [
+    { role: "user", content: "Write an email." },
+    { role: "user", content: "Make it shorter." },
+  ]);
+});
+
 test("ordinary legacy samples are inferred or used as fallback without overriding explicit formats", () => {
   const legacy = { content: "# A blog\n\nThe opening." };
   const mail = { kind: "sent", content: "Old mail." };
