@@ -124,3 +124,24 @@ test("proxy validates and preserves multi-turn drafting input", async (t) => {
   assert.equal((await send({ messages, responseFormat: "arbitrary" })).status, 400);
   assert.equal(upstream.length, 2);
 });
+
+test("proxy rejects oversized request bodies with 413 without calling OpenAI", async (t) => {
+  let called = false;
+  const budget = createBudget({ dailyRequests: 10, dailyTokens: 10_000, maxSpend: 1, rates: DEFAULT_RATES });
+  const proxy = createProxy({
+    budget,
+    generate: async () => { called = true; return { text: "", finishReason: "stop", model: "gpt-4.1-mini", usage: { input: 1, output: 1 } }; },
+    log: () => {},
+  });
+  proxy.listen(0, "127.0.0.1");
+  t.after(() => proxy.close());
+  await once(proxy, "listening");
+  const oversized = JSON.stringify({ systemPrompt: "Style", userPrompt: "a".repeat(300 * 1024), maxOutputTokens: 50 });
+  const response = await fetch(`http://127.0.0.1:${proxy.address().port}/draft`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: oversized,
+  });
+  assert.equal(response.status, 413);
+  assert.equal(called, false);
+});

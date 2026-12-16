@@ -29,13 +29,17 @@ function validate(payload) {
 }
 
 async function readBody(req) {
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    throw new Error("Request is too large.");
+  }
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+    if (size > MAX_BODY_BYTES) throw new Error("Request is too large.");
+    chunks.push(chunk);
   }
-  if (size > MAX_BODY_BYTES) throw new Error("Request is too large.");
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 

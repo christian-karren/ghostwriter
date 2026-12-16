@@ -81,21 +81,36 @@ function isPair(value: unknown): value is EditPair {
     typeof (value as EditPair).draft === "string" && typeof (value as EditPair).rewrite === "string";
 }
 
+function isValidSelection(selection: unknown, baseLength: number): boolean {
+  if (selection === undefined) return true;
+  if (!selection || typeof selection !== "object") return false;
+  const { start, end } = selection as { start?: unknown; end?: unknown };
+  return Number.isInteger(start) && Number.isInteger(end) &&
+    (start as number) >= 0 && (end as number) > (start as number) && (end as number) <= baseLength;
+}
+
 /** Reject incompatible/corrupt saves rather than silently overwriting someone's writing. */
 export function parseStudio(raw: string | null): StudioState {
   if (!raw) return emptyStudio();
-  const state = JSON.parse(raw) as StudioState;
+  let state: StudioState;
+  try {
+    state = JSON.parse(raw) as StudioState;
+  } catch {
+    throw new Error("Your saved studio could not be opened. Its data has been kept intact. Export a recovery copy before clearing site data.");
+  }
   const formats = new Set(["email", "tweet", "blog"]);
-  if (state.version !== 1 || !Array.isArray(state.drafts) || !state.drafts.length ||
+  if (!state || typeof state !== "object" || Array.isArray(state) ||
+      state.version !== 1 || !Array.isArray(state.drafts) || !state.drafts.length ||
       !Array.isArray(state.jobs) || !state.drafts.every((d) =>
+        !!d && typeof d === "object" &&
         typeof d.id === "string" && typeof d.title === "string" && formats.has(d.format) &&
         typeof d.voiceId === "string" && typeof d.canvas === "string" &&
         typeof d.baseline === "string" && typeof d.composer === "string" &&
-        typeof d.updatedAt === "number" && typeof d.done === "boolean" &&
+        typeof d.updatedAt === "number" && Number.isFinite(d.updatedAt) && typeof d.done === "boolean" &&
         Array.isArray(d.segments) && d.segments.every(isPair) &&
-        Array.isArray(d.context) && d.context.every((c) => typeof c.id === "string" && typeof c.name === "string" && typeof c.text === "string") &&
-        Array.isArray(d.turns) && d.turns.every((t) => ["user", "assistant"].includes(t.role) && typeof t.content === "string") &&
-        (!d.suggestion || (typeof d.suggestion.base === "string" && typeof d.suggestion.text === "string" && typeof d.suggestion.instruction === "string"))) ||
+        Array.isArray(d.context) && d.context.every((c) => !!c && typeof c === "object" && typeof c.id === "string" && typeof c.name === "string" && typeof c.text === "string") &&
+        Array.isArray(d.turns) && d.turns.every((t) => !!t && typeof t === "object" && ["user", "assistant"].includes(t.role) && typeof t.content === "string") &&
+        (d.suggestion === undefined || (!!d.suggestion && typeof d.suggestion === "object" && typeof d.suggestion.base === "string" && typeof d.suggestion.text === "string" && typeof d.suggestion.instruction === "string" && isValidSelection(d.suggestion.selection, d.suggestion.base.length)))) ||
       !state.jobs.every((j) => isPair(j) && typeof j.id === "string" && typeof j.draftId === "string" &&
         typeof j.request === "string" && typeof j.voiceId === "string" && formats.has(j.format) && ["pending", "failed", "done"].includes(j.status))) {
     throw new Error("Your saved studio could not be opened. Its data has been kept intact. Export a recovery copy before clearing site data.");

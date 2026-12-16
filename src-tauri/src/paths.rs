@@ -56,8 +56,19 @@ impl DataRoot {
 }
 
 pub fn safe_join(base: &Path, child: &str) -> AppResult<PathBuf> {
-    if child.contains("..") || child.contains('/') || child.contains('\\') {
+    if child.is_empty()
+        || child == "."
+        || child.contains("..")
+        || child.contains('/')
+        || child.contains('\\')
+        || child.contains('\0')
+        || child.contains(':')
+    {
         return Err(AppError::Invalid(format!("unsafe path component: {child}")));
     }
-    Ok(base.join(child))
+    let mut components = Path::new(child).components();
+    match (components.next(), components.next()) {
+        (Some(std::path::Component::Normal(_)), None) => Ok(base.join(child)),
+        _ => Err(AppError::Invalid(format!("unsafe path component: {child}"))),
+    }
 }

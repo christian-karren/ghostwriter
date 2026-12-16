@@ -10,6 +10,21 @@ import { MAX_BODY_BYTES } from "../../../shared/request-limits.mjs";
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
 
+function validatedProxyUrl(operation: string): string {
+  let url: URL;
+  try {
+    url = new URL(BASE_URL);
+  } catch {
+    throw new Error("Invalid Ghostwriter proxy URL.");
+  }
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname.toLowerCase());
+  const allowed = (url.protocol === "https:" && Boolean(url.hostname)) || (url.protocol === "http:" && loopback);
+  if (!allowed || url.username || url.password || url.search || url.hash) {
+    throw new Error("Ghostwriter proxy URL must use HTTPS (or HTTP on localhost).");
+  }
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}/${operation}`;
+}
+
 type TransportOptions = {
   operation?: "draft" | "profile" | "rewrite";
   systemPrompt: string;
@@ -72,9 +87,11 @@ async function sendOnce({ operation = "draft", ...request }: TransportOptions): 
   const device = deviceId();
   if (device) headers["X-Ghostwriter-Device"] = device;
 
-  const response = await fetch(`${BASE_URL}/${operation}`, {
+  const response = await fetch(validatedProxyUrl(operation), {
     method: "POST",
     headers,
+    cache: "no-store",
+    redirect: "error",
     body,
   }).catch(() => {
     throw new Error("Could not reach the Ghostwriter proxy. Check that it is running.");

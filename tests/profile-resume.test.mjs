@@ -61,3 +61,23 @@ test("interrupted updates retain exactly the last completed profile across reloa
   assert.deepEqual(readScopedProfile("self", added), resumed);
   assert.equal(JSON.parse(values.get("gw.voice-profile.v2:self")).previous, undefined);
 });
+
+test("completed voice analysis remains readable in memory when localStorage is full", async (t) => {
+  globalThis.localStorage = {
+    getItem: () => null,
+    setItem: () => { throw new Error("QuotaExceededError"); },
+  };
+  t.after(() => { delete globalThis.localStorage; });
+  let calls = 0;
+  t.mock.method(globalThis, "fetch", async () => Response.json({
+    text: `Notes ${++calls}.`,
+    model: "stub",
+    finishReason: "stop",
+  }));
+  const samples = [{ id: "full-storage-mail", voiceId: "author:test", format: "email", content: "Synthetic email." }];
+  const result = await refreshScopedProfile("author:test", samples);
+  assert.deepEqual(readScopedProfile("author:test", samples), result);
+  const second = await refreshScopedProfile("author:test", samples);
+  assert.deepEqual(second, result);
+  assert.equal(calls, 2, "Cached in-memory profile prevents repeat calls when storage is full");
+});
