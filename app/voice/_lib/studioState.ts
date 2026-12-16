@@ -145,6 +145,15 @@ export function acceptSuggestion(draft: StudioDraft): StudioDraft {
   return { ...draft, canvas, baseline: canvas, segments, suggestion: undefined, done: false, updatedAt: Date.now() };
 }
 
+export function discardSuggestion(draft: StudioDraft): StudioDraft {
+  const { suggestion, turns } = draft;
+  if (!suggestion) return draft;
+  const [instruction, revision] = turns.slice(-2);
+  const hasProposal = instruction?.role === "user" && instruction.content === suggestion.instruction &&
+    revision?.role === "assistant" && revision.content === suggestion.text;
+  return { ...draft, suggestion: undefined, turns: hasProposal ? turns.slice(0, -2) : turns };
+}
+
 /** Repeated Copy/Export/Done clicks share stable jobs, including after a restart. */
 export function finishDraft(state: StudioState, draftId: string, shouldLearn: (a: string, b: string) => boolean, markDone = false): StudioState {
   const draft = state.drafts.find((d) => d.id === draftId);

@@ -1,8 +1,8 @@
 import { createOpenAI, DEFAULT_RATES, OpenAIHttpError } from "../openai.mjs";
 import { EMAIL_FORMAT_TOKENS } from "../../shared/email-format.mjs";
+import { MAX_BODY_BYTES } from "../../shared/request-limits.mjs";
 
 const ROUTES = new Set(["/draft", "/profile", "/rewrite"]);
-const MAX_BYTES = 256 * 1024;
 const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
 const encoder = new TextEncoder();
 const json = (status, body) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
@@ -24,7 +24,7 @@ export function limits(env) {
 
 async function readInput(request) {
   if (request.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json") return { status: 415 };
-  if (Number(request.headers.get("content-length")) > MAX_BYTES) return { status: 413 };
+  if (Number(request.headers.get("content-length")) > MAX_BODY_BYTES) return { status: 413 };
   const reader = request.body?.getReader();
   if (!reader) return { status: 400 };
   let size = 0;
@@ -34,7 +34,7 @@ async function readInput(request) {
       const { value, done } = await reader.read();
       if (done) break;
       size += value.byteLength;
-      if (size > MAX_BYTES) { await reader.cancel(); return { status: 413 }; }
+      if (size > MAX_BODY_BYTES) { await reader.cancel(); return { status: 413 }; }
       chunks.push(value);
     }
     const bytes = new Uint8Array(size);

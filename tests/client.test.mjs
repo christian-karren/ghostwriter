@@ -4,6 +4,7 @@ import { test } from "node:test";
 import { generateText } from "../app/voice/_lib/openai.ts";
 import { inferEmailIdentity } from "../app/voice/_lib/emailIdentity.mjs";
 import { email, part } from "./email-fixture.mjs";
+import { MAX_BODY_BYTES } from "../shared/request-limits.mjs";
 
 const input = { systemPrompt: "System", userPrompt: "Draft", maxOutputTokens: 512 };
 const result = { text: "A draft", finishReason: "stop", model: "gpt-4.1-mini" };
@@ -48,6 +49,29 @@ test("browser still posts to the configured HTTP proxy route", async (t) => {
   assert.equal(url, `${base}/rewrite`);
   assert.equal(options.method, "POST");
   assert.deepEqual(JSON.parse(options.body), input);
+});
+
+test("oversized serialized CJK context is blocked before network or native IPC", async (t) => {
+  const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(result));
+  const invoke = t.mock.fn();
+  const exact = { systemPrompt: "System", messages: [{ role: "user", content: "漢".repeat(80_000) + '"'.repeat(1_000) }] };
+  exact.messages[0].content += "a".repeat(MAX_BODY_BYTES - Buffer.byteLength(JSON.stringify(exact)));
+  assert.deepEqual(await generateText(exact), result);
+  assert.equal(Buffer.byteLength(fetch.mock.calls[0].arguments[1].body), MAX_BODY_BYTES);
+
+  exact.messages[0].content += "漢";
+  assert.ok(JSON.stringify(exact).length < MAX_BODY_BYTES);
+  await assert.rejects(generateText(exact), /Shorten your instructions or draft, or remove some attached context/);
+  assert.equal(fetch.mock.callCount(), 1);
+
+  globalThis.isTauri = true;
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.isTauri;
+  });
+  await assert.rejects(generateText(exact), /remove some attached context/);
+  assert.equal(invoke.mock.callCount(), 0);
 });
 
 test("multi-turn draft input is passed through desktop IPC unchanged", async (t) => {

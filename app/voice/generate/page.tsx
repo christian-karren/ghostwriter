@@ -8,9 +8,9 @@ import { useData } from "../_lib/DataProvider";
 import { buildDraftRequest } from "../_lib/prompt";
 import { generateText } from "../_lib/openai";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
-import { listVoices } from "../_lib/storage";
+import { draftVoiceOptions } from "../_lib/profileLibrary.mjs";
 import { scrubForFormat } from "../_lib/styleGuard";
-import { acceptSuggestion, exportName, STUDIO_KEY, STUDIO_STARTERS, withStarter } from "../_lib/studioState";
+import { acceptSuggestion, discardSuggestion, exportName, STUDIO_KEY, STUDIO_STARTERS, withStarter } from "../_lib/studioState";
 import type { CanvasSelection, WritingFormat } from "../_lib/types";
 import { countWords } from "../_lib/words";
 
@@ -28,7 +28,6 @@ function download(text: string, filename: string) {
 export default function WritingStudio() {
   const { active: draft, state, edit, saveError, loadError, learningId, notice, finish, setMemoryOpen, retrySave } = useStudio();
   const { samples } = useData();
-  const [voices, setVoices] = useState([{ id: "self", name: "My voice" }]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -43,7 +42,6 @@ export default function WritingStudio() {
   const requestInFlight = useRef(false);
   const uploadInFlight = useRef(false);
 
-  useEffect(() => { listVoices().then(setVoices).catch(() => {}); }, [samples]);
   useEffect(() => { setSelection(null); setError(""); setFeedback(""); setFocus(false); }, [draft?.id]);
   useEffect(() => { transcript.current?.scrollTo({ top: transcript.current.scrollHeight, behavior: "smooth" }); }, [draft?.turns.length, busyId]);
 
@@ -58,13 +56,14 @@ export default function WritingStudio() {
     try {
       const input = await buildDraftRequest({ voiceId: snapshot.voiceId, format: snapshot.format, request,
         context: snapshot.context.map((c) => `# ${c.name}\n\n${c.text}`).join("\n\n"),
-        history: snapshot.turns, canvas: snapshot.canvas, selection: target });
+        history: discardSuggestion(snapshot).turns, canvas: snapshot.canvas, selection: target });
       const result = await generateText({ ...input, operation: snapshot.canvas ? "rewrite" : "draft" });
       const text = scrubForFormat(result.text, snapshot.format);
       if (!text.trim()) throw new Error("The model returned an empty draft. Your current text is unchanged; try again.");
       edit(snapshot.id, (current) => {
-        const next = { ...current, composer: instruction === undefined && current.composer === snapshot.composer ? "" : current.composer, title: current.title === "Untitled draft" ? request.slice(0, 65) : current.title,
-          turns: [...current.turns, { role: "user" as const, content: request }, { role: "assistant" as const, content: text }],
+        const previous = discardSuggestion(current);
+        const next = { ...previous, composer: instruction === undefined && current.composer === snapshot.composer ? "" : current.composer, title: current.title === "Untitled draft" ? request.slice(0, 65) : current.title,
+          turns: [...previous.turns, { role: "user" as const, content: request }, { role: "assistant" as const, content: text }],
           updatedAt: Date.now(), done: false };
         // First draft appears directly. Every later change is an explicit, rejectable suggestion.
         if (!snapshot.canvas && !current.canvas && !target) return { ...next, canvas: text, baseline: text };
@@ -135,6 +134,7 @@ export default function WritingStudio() {
   const voiceSampleCount = samples.filter((s) => (s.voiceId ?? "self") === draft.voiceId).length;
   const documentOpen = hasDraft || blankId === draft.id;
   const sourcesHref = `/voice/profiles?voice=${encodeURIComponent(draft.voiceId)}`;
+  const voices = draftVoiceOptions(samples, draft.voiceId);
   const controls = <div className="studio-format-row">
     <label><select aria-label="Writing voice" value={draft.voiceId} disabled={hasDraft || !!busyId} onChange={(e) => edit(draft.id, (d) => ({ ...d, voiceId: e.target.value }))}>
       {voices.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}</select></label>
@@ -192,10 +192,12 @@ export default function WritingStudio() {
       {draft.suggestion && <div className="studio-revision" aria-label="Proposed revision"><div className="studio-section-heading"><strong>{draft.suggestion.selection ? "A revision to your selection" : "A proposed revision"}</strong><span>Your text is unchanged</span></div>
         <p className="studio-revision-instruction">{draft.suggestion.instruction}</p><div className="studio-revision-text">{draft.suggestion.text}</div>
         {draft.canvas !== draft.suggestion.base && <p className="studio-error">You’ve edited since this request. Discard and ask again to preserve your latest text.</p>}
-        <div className="studio-revision-actions"><button className="studio-button studio-button-primary" disabled={draft.canvas !== draft.suggestion.base} onClick={() => {
+        <div className="studio-revision-actions"><button className="studio-button studio-button-primary" disabled={busy || draft.canvas !== draft.suggestion.base} onClick={() => {
           try { edit(draft.id, acceptSuggestion); setSelection(null); setFeedback("Revision applied."); }
           catch (error) { setError(error instanceof Error ? error.message : String(error)); }
-        }}>Apply revision</button><button className="studio-button" onClick={() => edit(draft.id, (d) => ({ ...d, suggestion: undefined }))}>Keep my draft</button></div>
+        }}>Apply revision</button><button className="studio-button" disabled={busy} onClick={() => {
+          edit(draft.id, discardSuggestion); setFeedback("");
+        }}>Keep my draft</button></div>
       </div>}
       <div className="studio-paper-wrap">
         <textarea ref={canvas} className="studio-paper" aria-label="Draft text" spellCheck value={draft.canvas} style={{ fontSize: 19 }}

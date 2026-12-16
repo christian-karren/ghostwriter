@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptSuggestion, emptyStudio, exportName, finishDraft, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+import { acceptSuggestion, discardSuggestion, emptyStudio, exportName, finishDraft, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
 
 test("deleting a draft frees its stored text and jobs without losing another draft", () => {
   let state = emptyStudio();
@@ -68,6 +68,22 @@ test("agent suggestions cannot overwrite edits made while the request was runnin
     suggestion: { base: "Earlier text", text: "Agent revision", instruction: "revise" } };
   assert.throws(() => acceptSuggestion(draft), /draft changed/);
   assert.equal(draft.canvas, "My newest manual edit");
+});
+
+test("keeping the draft drops only the rejected exchange from future history", () => {
+  const accepted = [
+    { role: "user" as const, content: "Write an email" },
+    { role: "assistant" as const, content: "Original draft" },
+  ];
+  const draft = { ...newDraft(), canvas: "My manual edits", baseline: "Original draft",
+    turns: [...accepted, { role: "user" as const, content: "Make it scary" }, { role: "assistant" as const, content: "Scary draft" }],
+    suggestion: { base: "Original draft", text: "Scary draft", instruction: "Make it scary" } };
+  const kept = discardSuggestion(draft);
+  assert.deepEqual(kept.turns, accepted);
+  assert.equal(kept.canvas, draft.canvas);
+  assert.equal(kept.baseline, draft.baseline);
+  assert.equal(kept.suggestion, undefined);
+  assert.deepEqual(acceptSuggestion({ ...draft, canvas: draft.suggestion.base }).turns, draft.turns);
 });
 
 test("selection revisions retain word and paragraph boundaries from the selected text", () => {
