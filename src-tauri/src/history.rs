@@ -40,7 +40,7 @@ pub struct GenerationFull {
 }
 
 fn parse_dirname_timestamp(name: &str) -> Option<i64> {
-    if name.len() < 20 {
+    if !name.is_ascii() || name.len() < 20 {
         return None;
     }
     let date = &name[0..10];

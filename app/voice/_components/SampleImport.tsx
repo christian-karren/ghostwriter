@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { addSample, hydrateSamples, isTauriEnv, listVoices, loadSamples } from "../_lib/storage";
 import { refreshScopedProfile } from "../_lib/profile";
 import { articleContent, authorSlug, detectFormat, existingEmailBodies, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
@@ -13,16 +13,61 @@ import { Banner, Card, FieldLabel, GhostButton, PrimaryButton, inputClass, texta
 type Entry = { id: string; name: string; content: string; format: WritingFormat; sent?: boolean; sourceDate?: number };
 const accepted = ".txt,.md,.markdown,.pdf,.eml,.mbox";
 
+const MAX_URL_BYTES = 2 * 1024 * 1024;
+
+async function readBoundedText(response: Response, limit: number): Promise<string> {
+  if (!response.body) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).length > limit) {
+      throw new Error("That page is too large to import (2 MB limit).");
+    }
+    return text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel().catch(() => {});
+        throw new Error("That page is too large to import (2 MB limit).");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function readUrl(url: string) {
-  const response = await fetch(url, { credentials: "omit", signal: AbortSignal.timeout(12000) });
+  let parsed: URL;
+  try {
+    parsed = new URL(url);
+  } catch {
+    throw new Error("Enter a valid https:// article URL.");
+  }
+  if (parsed.protocol !== "https:" || parsed.username || parsed.password) {
+    throw new Error("Only https:// URLs without credentials can be imported.");
+  }
+  const response = await fetch(parsed.toString(), { credentials: "omit", signal: AbortSignal.timeout(12000) });
   if (!response.ok) throw new Error("Could not read the URL.");
-  const html = await response.text();
-  if (!response.headers.get("content-type")?.includes("html")) return { name: url, content: html };
+  const declared = Number(response.headers.get("content-length"));
+  if (Number.isFinite(declared) && declared > MAX_URL_BYTES) {
+    await response.body?.cancel().catch(() => {});
+    throw new Error("That page is too large to import (2 MB limit).");
+  }
+  const html = await readBoundedText(response, MAX_URL_BYTES);
+  if (!response.headers.get("content-type")?.includes("html")) return { name: parsed.toString(), content: html };
   const document = new DOMParser().parseFromString(html, "text/html");
   const article = document.querySelector("article, main");
   if (!article) throw new Error("No readable article found.");
   const sourceDate = Date.parse(document.querySelector('meta[property="article:published_time"]')?.getAttribute("content") ?? "");
-  return { name: document.title || url, content: articleContent(article),
+  return { name: document.title || parsed.toString(), content: articleContent(article),
     sourceDate: Number.isFinite(sourceDate) ? sourceDate : undefined };
 }
 
@@ -49,6 +94,13 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
   const [status, setStatus] = useState<{ error?: boolean; text: string; existingVoice?: string }>();
   const pastedMail = isMbox(paste) || hasLeadingMailHeaders(paste);
   const needsSender = files.some((file) => /\.(eml|mbox)$/i.test(file.name)) || pastedMail;
+
+  useEffect(() => {
+    if (!allowAuthors || targetVoice) return;
+    let active = true;
+    void listVoices().then((next) => { if (active) setVoices(next); }).catch(() => {});
+    return () => { active = false; };
+  }, [allowAuthors, targetVoice]);
 
   async function prepare() {
     if (running.current) return;

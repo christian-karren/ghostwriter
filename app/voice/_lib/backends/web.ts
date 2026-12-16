@@ -41,7 +41,7 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
       reject(new Error("IndexedDB unavailable"));
       return;
@@ -58,6 +58,9 @@ function openDb(): Promise<IDBDatabase> {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+  }).catch((error) => {
+    dbPromise = null;
+    throw error;
   });
   return dbPromise;
 }
@@ -269,17 +272,25 @@ export async function loadSettings(): Promise<Settings> {
   return {
     ...DEFAULT_SETTINGS,
     temperature:
-      base && typeof base.temperature === "number"
+      base &&
+      typeof base.temperature === "number" &&
+      Number.isFinite(base.temperature) &&
+      base.temperature >= 0 &&
+      base.temperature <= 1
         ? base.temperature
         : DEFAULT_SETTINGS.temperature,
-    onboardingComplete: base?.onboardingComplete ?? false,
+    onboardingComplete: Boolean(base?.onboardingComplete),
   };
 }
 
 export async function saveSettings(s: Settings): Promise<void> {
+  const temperature =
+    typeof s.temperature === "number" && Number.isFinite(s.temperature)
+      ? Math.min(1, Math.max(0, s.temperature))
+      : DEFAULT_SETTINGS.temperature;
   lsSet(LS_SETTINGS, {
-    temperature: s.temperature,
-    onboardingComplete: s.onboardingComplete,
+    temperature,
+    onboardingComplete: Boolean(s.onboardingComplete),
   });
 }
 
@@ -335,12 +346,17 @@ type StoredCorrections = {
 };
 
 function loadCorrectionsLog(): StoredCorrections {
-  return (
-    lsGet<StoredCorrections>(LS_CORRECTIONS) ?? {
-      events: [],
-      digest: { markdown: "", sourceCorrectionIds: [], generatedAt: 0 },
-    }
-  );
+  const stored = lsGet<Partial<StoredCorrections>>(LS_CORRECTIONS);
+  const events = Array.isArray(stored?.events) ? stored.events : [];
+  const digest =
+    stored?.digest &&
+    typeof stored.digest === "object" &&
+    typeof stored.digest.markdown === "string" &&
+    Array.isArray(stored.digest.sourceCorrectionIds) &&
+    typeof stored.digest.generatedAt === "number"
+      ? stored.digest
+      : { markdown: "", sourceCorrectionIds: [], generatedAt: 0 };
+  return { events, digest };
 }
 
 export async function loadCorrections(): Promise<CorrectionsLog> {

@@ -111,7 +111,9 @@ export class QuotaLedger {
       const updates = { spent: Math.max(0, data.get("spent") - ticket.charge + cost(usage)) };
       for (const key of ticket.keys) {
         const count = data.get(key);
-        updates[key] = { requests: count.requests, tokens: count.tokens - ticket.tokens + usage.input + usage.output };
+        if (count) {
+          updates[key] = { requests: count.requests, tokens: Math.max(0, count.tokens - ticket.tokens + usage.input + usage.output) };
+        }
       }
       await txn.put(updates);
       await txn.delete(id);

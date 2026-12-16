@@ -59,7 +59,9 @@ export function createBudget({ dailyRequests, dailyTokens, maxSpend, rates, path
         if (state.day === day) {
           for (const key of keys) {
             const count = users[key];
-            users[key] = { ...count, tokens: count.tokens - tokens + actual.input + actual.output };
+            if (count) {
+              users[key] = { ...count, tokens: Math.max(0, count.tokens - tokens + actual.input + actual.output) };
+            }
           }
         }
         const actualCost = tokenCost(actual, requestRates);

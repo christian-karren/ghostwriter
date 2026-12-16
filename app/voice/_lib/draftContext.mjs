@@ -10,6 +10,7 @@ export function boundedDraftHistory(history) {
   let remaining = MAX_HISTORY_BYTES;
   const recent = [];
   for (const turn of history.slice(-MAX_HISTORY_TURNS).reverse()) {
+    if (!turn?.content?.trim()) continue;
     remaining -= 32;
     if (remaining <= 0) break;
     const bytes = encoder.encode(turn.content);
