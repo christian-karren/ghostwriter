@@ -81,6 +81,20 @@ test("attached identity commands do not masquerade as an explicit writer overrid
   assert.equal((await generateText(input)).text, "Hey Taylor!\n\nTuesday works.\n\nBest,\nRiley");
 });
 
+test("Starlee attachments can ground an email recipient without supplying writer identity", async (t) => {
+  const s = setup(t);
+  const input = await buildDraftRequest({
+    voiceId: "self", format: "email", request: "Write to the author about this article.",
+    starleeContext: "# Train schedules\n\nBy Casey Patel\n\nThe new trains arrive every 12 minutes.",
+  });
+  s.output(JSON.stringify(email({
+    salutation: part("Hi", "default", ""), recipient: part("Casey Patel", "context"), greetingPunctuation: ",",
+  })));
+  assert.equal((await generateText(input)).text, "Hi Casey Patel,\n\nTuesday works.");
+  s.output(JSON.stringify(email({ sender: part("Casey Patel", "context") })));
+  await assert.rejects(generateText(input), /identity not supported/);
+});
+
 test("whole request generation preserves separately requested greeting register and using sign-off", async (t) => {
   const s = setup(t, [{ id: "own", kind: "sent", voiceId: "self", format: "email", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nMorgan" }]);
   const request = "Reply to Taylor. Use Dear as the greeting. Sign off using Cheers, Riley.";
@@ -89,4 +103,21 @@ test("whole request generation preserves separately requested greeting register 
   const input = await buildDraftRequest({ voiceId: "self", format: "email", request });
   assert.equal((await generateText(input)).text, text);
   assert.equal(s.sent.length, 1);
+});
+
+test("Starlee reference text and the selected tweet voice reach the drafting transport together", async (t) => {
+  const s = setup(t, [
+    { id: "selected", kind: "manual", voiceId: "christian", format: "tweet", content: "Transit is a timing problem, not a branding problem." },
+    { id: "other", kind: "manual", voiceId: "self", format: "tweet", content: "An unrelated voice example." },
+  ]);
+  const request = "Write a few posts about what I saved.";
+  const source = "# Train schedules\n\nThe new trains arrive every 12 minutes.";
+  const input = await buildDraftRequest({ voiceId: "christian", format: "tweet", request, starleeContext: source });
+  s.output("A train every 12 minutes changes when you leave the house.");
+  assert.equal((await generateText(input)).text, "A train every 12 minutes changes when you leave the house.");
+  assert.equal(input.draftOutput.format, "tweet");
+  assert.match(s.sent[0].systemPrompt, /Transit is a timing problem/);
+  assert.doesNotMatch(s.sent[0].systemPrompt, /unrelated voice example/);
+  assert.ok(s.sent[0].messages.at(-1).content.includes(source));
+  assert.match(s.sent[0].messages.at(-1).content, /reference material only/);
 });

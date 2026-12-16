@@ -5,9 +5,11 @@ import { pathToFileURL } from "node:url";
 
 import { createBudget, estimateUsage } from "./budget.mjs";
 import { createOpenAI, DEFAULT_MODEL, DEFAULT_RATES, OpenAIHttpError } from "./openai.mjs";
+import { createStarleeMcpClient } from "./starleeMcp.mjs";
 import { MAX_BODY_BYTES } from "../shared/request-limits.mjs";
 
-const ROUTES = new Set(["/draft", "/profile", "/rewrite"]);
+const STARLEE_ROUTES = new Set(["/starlee/recent", "/starlee/article"]);
+const ROUTES = new Set(["/draft", "/profile", "/rewrite", ...STARLEE_ROUTES]);
 const DEFAULT_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,tauri://localhost,http://tauri.localhost,https://tauri.localhost";
 
 function validate(payload) {
@@ -53,7 +55,7 @@ function identities(req) {
   return keys;
 }
 
-export function createProxy({ budget, generate, origins = DEFAULT_ORIGINS.split(","), log = console.log }) {
+export function createProxy({ budget, generate, origins = DEFAULT_ORIGINS.split(","), log = console.log, starlee = createStarleeMcpClient() }) {
   return createServer(async (req, res) => {
     const send = (status, payload) => {
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
@@ -77,12 +79,29 @@ export function createProxy({ budget, generate, origins = DEFAULT_ORIGINS.split(
     if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
       return send(415, { error: "Use application/json." });
     }
-    let request;
+    let payload;
     try {
-      request = validate(await readBody(req));
+      payload = await readBody(req);
     } catch (error) {
       return send(error.message === "Request is too large." ? 413 : 400, { error: "Invalid or oversized JSON request." });
     }
+    if (STARLEE_ROUTES.has(req.url)) {
+      if (!payload || typeof payload !== "object" || Array.isArray(payload)) {
+        return send(400, { error: "Invalid Starlee parameters." });
+      }
+      const { days, limit, id } = payload;
+      const recent = req.url === "/starlee/recent";
+      const positiveInt = (value, max) => value === undefined || (Number.isInteger(value) && value >= 1 && value <= max);
+      if (recent ? !positiveInt(days, 365) || !positiveInt(limit, 200) : typeof id !== "string" || !id.trim()) {
+        return send(400, { error: "Invalid Starlee parameters." });
+      }
+      try {
+        return send(200, recent ? await starlee.listRecent({ days, limit }) : await starlee.getArticle(id.trim()));
+      } catch (error) {
+        return send(502, { error: error instanceof Error ? error.message : "Could not read from Starlee." });
+      }
+    }
+    const request = validate(payload);
     if (!request) return send(400, { error: "Invalid generation parameters." });
 
     try {
