@@ -7,6 +7,7 @@ import { buildScopedProfile, profileFingerprint, sampleFormat } from "./scopedVo
 export { isProfileStale } from "./scopedVoice.mjs";
 
 const pending = new Map<VoiceId, Promise<ScopedProfile>>();
+const memoryCache = new Map<VoiceId, ProfileCache>();
 type ScopedProfile = Awaited<ReturnType<typeof buildScopedProfile>>;
 type CompletedCache = { fingerprint: string; profile: ScopedProfile };
 type ProfileCache = CompletedCache & { complete?: boolean; previous?: CompletedCache };
@@ -19,6 +20,8 @@ export function readScopedProfile(voiceId: VoiceId, samples: SampleMeta[]): Scop
 }
 
 function readCache(voiceId: VoiceId): ProfileCache | undefined {
+  const fallback = memoryCache.get(voiceId);
+  if (fallback) return fallback;
   try {
     return JSON.parse(localStorage.getItem(`gw.voice-profile.v2:${voiceId}`) ?? "null") ?? undefined;
   } catch {
@@ -29,8 +32,9 @@ function readCache(voiceId: VoiceId): ProfileCache | undefined {
 function writeCache(voiceId: VoiceId, value: ProfileCache) {
   try {
     localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify(value));
+    memoryCache.delete(voiceId);
   } catch {
-    // Keep the computed profile in memory even if browser storage is full or unavailable.
+    memoryCache.set(voiceId, value);
   }
 }
 
