@@ -8,7 +8,8 @@ function scrubMarkdown(text: string): string {
     // Strip line syntax before link labels become plain prose.
     .replace(/^\s*#{1,6}\s+/gm, "")
     .replace(/^\s*>\s?/gm, "")
-    .replace(/\[([^[\]\n]+)\]\((<(?:\\[^\r\n]|[^<>\\\r\n])+>|(?:\\[^\r\n]|[^\s()\\]|\((?:\\[^\r\n]|[^()\\\r\n])*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g, (_, label: string, destination: string) => {
+    // A backslash before whitespace is literal, not an escaped title separator.
+    .replace(/\[([^[\]\n]+)\]\((<(?:\\[^\r\n]|[^<>\\\r\n])+>|(?:\\(?:\S|(?=\s))|[^\s()\\]|\((?:\\[^\r\n]|[^()\\\r\n])*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g, (_, label: string, destination: string) => {
       // Markdown escapes only ASCII punctuation; percent-encoded URLs stay intact.
       const url = (destination.startsWith("<") ? destination.slice(1, -1) : destination)
         .replace(/\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])/g, "$1");
