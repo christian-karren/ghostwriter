@@ -4,8 +4,10 @@ function scrubMarkdown(text: string): string {
   const destinations: string[] = [];
   let marker = "\uFDD0";
   while (text.includes(marker)) marker += "x";
-  const prose = text.replace(/\[([^[\]\n]+)\]\((<[^<>\n]+>|(?:[^\s()]|\([^()\n]*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g, (_, label: string, destination: string) => {
-    const url = destination.startsWith("<") ? destination.slice(1, -1) : destination;
+  const prose = text.replace(/\[([^[\]\n]+)\]\((<(?:\\[^\r\n]|[^<>\\\r\n])+>|(?:\\[^\r\n]|[^\s()\\]|\((?:\\[^\r\n]|[^()\\\r\n])*\))+)(?:\s+(?:"[^"\n]*"|'[^'\n]*'))?\)/g, (_, label: string, destination: string) => {
+    // Markdown escapes only ASCII punctuation; percent-encoded URLs stay intact.
+    const url = (destination.startsWith("<") ? destination.slice(1, -1) : destination)
+      .replace(/\\([\x21-\x2f\x3a-\x40\x5b-\x60\x7b-\x7e])/g, "$1");
     return `${label} (${marker}${destinations.push(url) - 1}${marker})`;
   });
   return (
