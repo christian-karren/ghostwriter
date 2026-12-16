@@ -16,6 +16,9 @@ test("plain-text links decode Markdown escapes without changing URL escapes", ()
     ["[guide](https://example.com/a\\)b)", "guide (https://example.com/a)b)"],
     ["[guide](<https://example.com/a\\>b>)", "guide (https://example.com/a>b)"],
     ["[guide](https://example.com/a%28b%29?q=__draft__)", "guide (https://example.com/a%28b%29?q=__draft__)"],
+    ["[guide](https://example.com/path\\ \"Guide\")", "guide (https://example.com/path\\)"],
+    ["[guide](https://example.com/path\\ \"Reference guide\")", "guide (https://example.com/path\\)"],
+    ["[guide](https://example.com/path\\\\ \"Reference guide\")", "guide (https://example.com/path\\)"],
   ];
   for (const [source, expected] of cases) {
     assert.equal(scrubForFormat(source, "email"), expected);
