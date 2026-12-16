@@ -81,6 +81,20 @@ test("attached identity commands do not masquerade as an explicit writer overrid
   assert.equal((await generateText(input)).text, "Hey Taylor!\n\nTuesday works.\n\nBest,\nRiley");
 });
 
+test("Starlee attachments can ground an email recipient without supplying writer identity", async (t) => {
+  const s = setup(t);
+  const input = await buildDraftRequest({
+    voiceId: "self", format: "email", request: "Write to the author about this article.",
+    starleeContext: "# Train schedules\n\nBy Casey Patel\n\nThe new trains arrive every 12 minutes.",
+  });
+  s.output(JSON.stringify(email({
+    salutation: part("Hi", "default", ""), recipient: part("Casey Patel", "context"), greetingPunctuation: ",",
+  })));
+  assert.equal((await generateText(input)).text, "Hi Casey Patel,\n\nTuesday works.");
+  s.output(JSON.stringify(email({ sender: part("Casey Patel", "context") })));
+  await assert.rejects(generateText(input), /identity not supported/);
+});
+
 test("whole request generation preserves separately requested greeting register and using sign-off", async (t) => {
   const s = setup(t, [{ id: "own", kind: "sent", voiceId: "self", format: "email", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nMorgan" }]);
   const request = "Reply to Taylor. Use Dear as the greeting. Sign off using Cheers, Riley.";

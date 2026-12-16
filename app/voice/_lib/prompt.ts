@@ -75,7 +75,7 @@ export async function buildDraftRequest(opts: {
     systemPrompt: [systemPrompt, NO_PLACEHOLDERS, emailIdentity && STRUCTURED_EMAIL_INSTRUCTION, emailIdentity && emailIdentityInstruction(emailIdentity),
       emailRevision && "Preserve the existing email's greeting, sender name and sign-off unless the user explicitly asks to change them. Do not reset the writer's edits to profile defaults."].filter(Boolean).join("\n\n"),
     draftOutput: { format, emailIdentity, emailInstruction: request,
-      emailContext: [context, ...history.filter(({ role }) => role === "user").map(({ content }) => content)].filter(Boolean).join("\n") },
+      emailContext: [context, starleeContext, ...history.filter(({ role }) => role === "user").map(({ content }) => content)].filter(Boolean).join("\n") },
     styleRates,
     messages: [...boundedDraftHistory(history), { role: "user", content: userPrompt }],
     temperature: settings.temperature,
