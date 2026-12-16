@@ -23,3 +23,12 @@ test("plain-text links decode Markdown escapes without changing URL escapes", ()
     assert.equal(scrubForFormat(source, "blog"), source);
   }
 });
+
+test("link labels keep literal comparison signs after quote and heading cleanup", () => {
+  const source = "[>99.9% uptime](https://example.com/status)";
+  const expected = ">99.9% uptime (https://example.com/status)";
+  for (const prefix of ["", "> ", "## "]) {
+    assert.equal(scrubForFormat(prefix + source, "email"), expected);
+    assert.equal(scrubForFormat(prefix + source, "tweet"), expected);
+  }
+});
