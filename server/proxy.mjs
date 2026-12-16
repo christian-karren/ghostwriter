@@ -5,9 +5,9 @@ import { pathToFileURL } from "node:url";
 
 import { createBudget, estimateUsage } from "./budget.mjs";
 import { createOpenAI, DEFAULT_MODEL, DEFAULT_RATES, OpenAIHttpError } from "./openai.mjs";
+import { MAX_BODY_BYTES } from "../shared/request-limits.mjs";
 
 const ROUTES = new Set(["/draft", "/profile", "/rewrite"]);
-const MAX_BODY_BYTES = 256 * 1024;
 const DEFAULT_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,tauri://localhost,http://tauri.localhost,https://tauri.localhost";
 
 function validate(payload) {
