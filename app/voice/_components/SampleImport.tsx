@@ -15,6 +15,35 @@ const accepted = ".txt,.md,.markdown,.pdf,.eml,.mbox";
 
 const MAX_URL_BYTES = 2 * 1024 * 1024;
 
+async function readBoundedText(response: Response, limit: number): Promise<string> {
+  if (!response.body) {
+    const text = await response.text();
+    if (new TextEncoder().encode(text).length > limit) {
+      throw new Error("That page is too large to import (2 MB limit).");
+    }
+    return text;
+  }
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = "";
+  try {
+    while (true) {
+      const { done, value } = await reader.read();
+      if (done) break;
+      total += value.byteLength;
+      if (total > limit) {
+        await reader.cancel().catch(() => {});
+        throw new Error("That page is too large to import (2 MB limit).");
+      }
+      text += decoder.decode(value, { stream: true });
+    }
+    return text + decoder.decode();
+  } finally {
+    reader.releaseLock();
+  }
+}
+
 async function readUrl(url: string) {
   let parsed: URL;
   try {
@@ -29,12 +58,10 @@ async function readUrl(url: string) {
   if (!response.ok) throw new Error("Could not read the URL.");
   const declared = Number(response.headers.get("content-length"));
   if (Number.isFinite(declared) && declared > MAX_URL_BYTES) {
+    await response.body?.cancel().catch(() => {});
     throw new Error("That page is too large to import (2 MB limit).");
   }
-  const html = await response.text();
-  if (new TextEncoder().encode(html).length > MAX_URL_BYTES) {
-    throw new Error("That page is too large to import (2 MB limit).");
-  }
+  const html = await readBoundedText(response, MAX_URL_BYTES);
   if (!response.headers.get("content-type")?.includes("html")) return { name: parsed.toString(), content: html };
   const document = new DOMParser().parseFromString(html, "text/html");
   const article = document.querySelector("article, main");
