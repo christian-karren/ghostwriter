@@ -5,6 +5,12 @@ const PATTERNS = [
   ["triplet", /\b[\p{L}][\p{L}'’-]*(?: [\p{L}][\p{L}'’-]*)?, [\p{L}][\p{L}'’-]*(?: [\p{L}][\p{L}'’-]*)?, (?:and|or) [\p{L}][\p{L}'’-]*(?: [\p{L}][\p{L}'’-]*)?(?=[.!?;\n]|$)/giu],
 ];
 
+const MESSAGES = {
+  "ai-phrase": "Stock AI phrase",
+  "em-dash": "Em dash",
+  triplet: "Stock three-part list",
+};
+
 /** @param {string} text */
 export function findSlop(text) {
   return PATTERNS.flatMap(([kind, pattern]) =>
@@ -12,7 +18,7 @@ export function findSlop(text) {
       kind,
       start: match.index,
       end: match.index + match[0].length,
-      message: kind === "triplet" ? "Stock three-part list" : kind === "em-dash" ? "Em dash" : "Stock AI phrase",
+      message: MESSAGES[kind],
     })),
   ).sort((a, b) => a.start - b.start);
 }
