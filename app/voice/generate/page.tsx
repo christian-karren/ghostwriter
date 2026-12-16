@@ -56,7 +56,7 @@ export default function WritingStudio() {
     try {
       const input = await buildDraftRequest({ voiceId: snapshot.voiceId, format: snapshot.format, request,
         context: snapshot.context.map((c) => `# ${c.name}\n\n${c.text}`).join("\n\n"),
-        history: discardSuggestion(snapshot).turns, canvas: snapshot.canvas, selection: target });
+        history: snapshot.turns, canvas: snapshot.canvas, selection: target });
       const result = await generateText({ ...input, operation: snapshot.canvas ? "rewrite" : "draft" });
       const text = scrubForFormat(result.text, snapshot.format);
       if (!text.trim()) throw new Error("The model returned an empty draft. Your current text is unchanged; try again.");
