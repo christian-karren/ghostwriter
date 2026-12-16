@@ -26,7 +26,7 @@ serde_json = "1"
 thiserror = "2"
 log = "0.4"
 
-tokio = { version = "1", features = ["fs", "rt-multi-thread", "macros", "io-util"] }
+tokio = { version = "1", features = ["fs", "rt-multi-thread", "macros", "io-util", "process", "time"] }
 
 uuid = { version = "1", features = ["v7"] }
 sha2 = "0.10"

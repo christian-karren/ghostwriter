@@ -11,6 +11,7 @@ mod proxy;
 mod samples;
 mod secrets;
 mod settings;
+mod starlee;
 mod voice;
 
 use tauri::{AppHandle, State};
@@ -224,6 +225,8 @@ pub fn run() {
             read_generation,
             open_data_dir,
             draft_export::export_draft,
+            starlee::starlee_recent,
+            starlee::starlee_get_article,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

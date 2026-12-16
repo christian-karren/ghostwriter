@@ -3,11 +3,14 @@
 import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
+import { StarleePicker } from "../_components/StarleePicker";
 import { useStudio } from "../_components/StudioProvider";
 import { useData } from "../_lib/DataProvider";
 import { buildDraftRequest } from "../_lib/prompt";
 import { generateText } from "../_lib/openai";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
+import { getStarleeArticle, type StarleeArticle } from "../_lib/starlee";
+import { appendStarleeContext, CONTEXT_LIMIT, STARLEE_CONTEXT_PREFIX } from "../_lib/starleeContext.mjs";
 import { listVoices } from "../_lib/storage";
 import { scrubForFormat } from "../_lib/styleGuard";
 import { acceptSuggestion, exportName, STUDIO_KEY, STUDIO_STARTERS, withStarter } from "../_lib/studioState";
@@ -31,6 +34,8 @@ export default function WritingStudio() {
   const [voices, setVoices] = useState([{ id: "self", name: "My voice" }]);
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
+  const [starleePickerId, setStarleePickerId] = useState<string | null>(null);
+  const [attachingStarlee, setAttachingStarlee] = useState(false);
   const [error, setError] = useState("");
   const [feedback, setFeedback] = useState("");
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
@@ -48,7 +53,7 @@ export default function WritingStudio() {
   useEffect(() => { transcript.current?.scrollTo({ top: transcript.current.scrollHeight, behavior: "smooth" }); }, [draft?.turns.length, busyId]);
 
   async function requestDraft(instruction?: string) {
-    if (!draft || requestInFlight.current || uploading) return;
+    if (!draft || requestInFlight.current || uploadInFlight.current) return;
     const request = (instruction ?? draft.composer).trim();
     if (!request) { composer.current?.focus(); return; }
     const snapshot = draft;
@@ -57,7 +62,8 @@ export default function WritingStudio() {
     setBusyId(draft.id); setError(""); setFeedback("");
     try {
       const input = await buildDraftRequest({ voiceId: snapshot.voiceId, format: snapshot.format, request,
-        context: snapshot.context.map((c) => `# ${c.name}\n\n${c.text}`).join("\n\n"),
+        context: snapshot.context.filter((c) => !c.id.startsWith(STARLEE_CONTEXT_PREFIX)).map((c) => `# ${c.name}\n\n${c.text}`).join("\n\n"),
+        starleeContext: snapshot.context.filter((c) => c.id.startsWith(STARLEE_CONTEXT_PREFIX)).map((c) => c.text).join("\n\n"),
         history: snapshot.turns, canvas: snapshot.canvas, selection: target });
       const result = await generateText({ ...input, operation: snapshot.canvas ? "rewrite" : "draft" });
       const text = scrubForFormat(result.text, snapshot.format);
@@ -90,13 +96,33 @@ export default function WritingStudio() {
           if (file.size > 10 * 1024 * 1024) throw new Error("maximum file size is 10 MB");
           const text = isPdfFile(file) ? await extractPdfText(file) : await file.text();
           if (!text.trim()) throw new Error("no readable text; scanned PDFs need OCR first");
-          if (text.length + attachments.reduce((n, c) => n + c.text.length, 0) > 80_000) throw new Error("context limit is 80,000 characters; attach a shorter extract");
+          if (text.length + attachments.reduce((n, c) => n + c.text.length, 0) > CONTEXT_LIMIT) throw new Error("context limit is 80,000 characters; attach a shorter extract");
           attachments.push({ id: crypto.randomUUID(), name: file.name, text });
         } catch (error) { errors.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`); }
       }
       edit(id, (d) => ({ ...d, context: attachments, updatedAt: Date.now() }));
       if (errors.length) setError(errors.join(" · "));
     } finally { uploadInFlight.current = false; setUploading(false); if (upload.current) upload.current.value = ""; }
+  }
+
+  async function attachStarlee(ids: string[]) {
+    if (!draft || uploadInFlight.current || requestInFlight.current) return;
+    uploadInFlight.current = true;
+    setAttachingStarlee(true);
+    try {
+      const articles: StarleeArticle[] = [];
+      for (const id of ids) {
+        articles.push(await getStarleeArticle(id));
+        appendStarleeContext(draft.context, articles);
+      }
+      edit(draft.id, (current) => ({
+        ...current, context: appendStarleeContext(current.context, articles), updatedAt: Date.now(),
+      }));
+      setStarleePickerId((id) => id === draft.id ? null : id);
+    } finally {
+      uploadInFlight.current = false;
+      setAttachingStarlee(false);
+    }
   }
 
   async function complete(action: "copy" | "export" | "done") {
@@ -120,6 +146,8 @@ export default function WritingStudio() {
   if (!draft) return <div className="studio-recovery">Opening your writing studio…</div>;
 
   const busy = busyId === draft.id;
+  const attaching = uploading || attachingStarlee;
+  const starleeOpen = starleePickerId === draft.id;
   const failed = state?.jobs.filter((j) => j.status === "failed").length ?? 0;
   const selectedText = selection ? draft.canvas.slice(selection.start, selection.end) : "";
   const hasDraft = !!draft.canvas.trim();
@@ -161,7 +189,7 @@ export default function WritingStudio() {
       {documentOpen && !sampleCount && <Link className="studio-missing-sources" href={sourcesHref}>Add {FORMATS.find((f) => f.id === draft.format)?.name.toLowerCase()} samples</Link>}
       <div className="studio-composer-area">
         {selection && <div className="studio-selection"><span>Revising selection · {countWords(selectedText)} words</span><button aria-label="Clear selection" onClick={() => setSelection(null)}>×</button></div>}
-        {draft.context.length > 0 && <div className="studio-attachments">{draft.context.map((c) => <span key={c.id}>{c.name}<button aria-label={`Remove ${c.name}`} disabled={!!busyId || uploading}
+        {draft.context.length > 0 && <div className="studio-attachments">{draft.context.map((c) => <span key={c.id}>{c.name}<button aria-label={`Remove ${c.name}`} disabled={!!busyId || attaching}
           onClick={() => edit(draft.id, (d) => ({ ...d, context: d.context.filter((a) => a.id !== c.id) }))}>×</button></span>)}</div>}
         <form onSubmit={(e) => { e.preventDefault(); void requestDraft(); }} className="studio-composer">
           <label className="sr-only" htmlFor="context-dump">Context and writing instructions</label>
@@ -169,9 +197,15 @@ export default function WritingStudio() {
             onChange={(e) => edit(draft.id, (d) => ({ ...d, composer: e.target.value }))}
             placeholder={selection ? "How should this passage change?" : documentOpen ? "Ask for a change…" : "What do you want to write? Add context, notes or a rough draft."}
             onKeyDown={(e) => { if (e.key === "Enter" && (e.metaKey || e.ctrlKey)) { e.preventDefault(); void requestDraft(); } }} />
-          <div><button type="button" className="studio-attach" title="Attach PDF, text or Markdown" onClick={() => upload.current?.click()} disabled={!!busyId || uploading}>{uploading ? "Reading files…" : "+ Add context"}</button>
-            <button type="submit" className="studio-send" disabled={!!busyId || uploading || !draft.composer.trim()} aria-label={selection ? "Revise selection" : hasDraft ? "Propose revision" : "Write draft"}>{busy ? "Writing…" : selection ? "Revise selection ↑" : hasDraft ? "Suggest edit ↑" : "Draft ↑"}</button></div>
+          <div><div className="studio-context-sources">
+            <button type="button" className="studio-attach" title="Attach PDF, text or Markdown" onClick={() => upload.current?.click()} disabled={!!busyId || attaching}>{uploading ? "Reading files…" : "+ Add context"}</button>
+            <button type="button" className="studio-attach" aria-expanded={starleeOpen} aria-controls={starleeOpen ? "studio-starlee" : undefined}
+              disabled={!!busyId || attaching} onClick={() => setStarleePickerId(starleeOpen ? null : draft.id)}>From Starlee</button>
+          </div>
+            <button type="submit" className="studio-send" disabled={!!busyId || attaching || !draft.composer.trim()} aria-label={selection ? "Revise selection" : hasDraft ? "Propose revision" : "Write draft"}>{busy ? "Writing…" : selection ? "Revise selection ↑" : hasDraft ? "Suggest edit ↑" : "Draft ↑"}</button></div>
         </form>
+        {starleeOpen && <StarleePicker key={draft.id} busy={!!busyId || attaching} attaching={attachingStarlee} onAttach={attachStarlee}
+          attached={new Set(draft.context.filter((c) => c.id.startsWith(STARLEE_CONTEXT_PREFIX)).map((c) => c.id.slice(STARLEE_CONTEXT_PREFIX.length)))} />}
         <input ref={upload} className="sr-only" type="file" multiple accept=".pdf,.txt,.md,.markdown" onChange={(e) => { if (e.target.files) void attach(e.target.files); }} />
       </div>
       {!documentOpen && <div className="studio-brief-bottom"><button onClick={() => setBlankId(draft.id)}>Open a blank document</button>
