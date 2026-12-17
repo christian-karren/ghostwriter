@@ -10,11 +10,7 @@ export default function VoiceEntry() {
   const { settings } = useData();
 
   useEffect(() => {
-    if (settings.onboardingComplete) {
-      router.replace("/voice/generate");
-    } else {
-      router.replace("/voice/onboarding");
-    }
+    router.replace(settings.onboardingComplete ? "/voice/generate" : "/voice/onboarding");
   }, [router, settings.onboardingComplete]);
 
   return (
