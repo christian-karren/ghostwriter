@@ -5,30 +5,41 @@ import { pathToFileURL } from "node:url";
 
 import { createBudget, estimateUsage } from "./budget.mjs";
 import { createOpenAI, DEFAULT_MODEL, DEFAULT_RATES, OpenAIHttpError } from "./openai.mjs";
+import { MAX_BODY_BYTES } from "../shared/request-limits.mjs";
 
 const ROUTES = new Set(["/draft", "/profile", "/rewrite"]);
-const MAX_BODY_BYTES = 256 * 1024;
 const DEFAULT_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,tauri://localhost,http://tauri.localhost,https://tauri.localhost";
 
 function validate(payload) {
-  const { systemPrompt, userPrompt, temperature = 0.7, maxOutputTokens = 2048 } = payload ?? {};
+  const { systemPrompt, userPrompt, messages, temperature = 0.7, maxOutputTokens = 2048, responseFormat } = payload ?? {};
+  const validInput = messages === undefined
+    ? typeof userPrompt === "string" && !!userPrompt.trim()
+    : userPrompt === undefined && Array.isArray(messages) && messages.at(-1)?.role === "user" &&
+      messages.every((turn) => (turn?.role === "user" || turn?.role === "assistant") &&
+        typeof turn.content === "string" && !!turn.content.trim());
   if (typeof systemPrompt !== "string" || !systemPrompt.trim() ||
-      typeof userPrompt !== "string" || !userPrompt.trim() ||
+      !validInput || (responseFormat !== undefined && responseFormat !== "email") ||
       !Number.isFinite(temperature) || temperature < 0 || temperature > 1 ||
       !Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1 || maxOutputTokens > 8192) {
     return null;
   }
-  return { systemPrompt, userPrompt, temperature, maxOutputTokens };
+  const input = messages === undefined ? { userPrompt } :
+    { messages: messages.map(({ role, content }) => ({ role, content })) };
+  return { systemPrompt, ...input, temperature, maxOutputTokens, ...(responseFormat ? { responseFormat } : {}) };
 }
 
 async function readBody(req) {
+  const declared = Number(req.headers["content-length"]);
+  if (Number.isFinite(declared) && declared > MAX_BODY_BYTES) {
+    throw new Error("Request is too large.");
+  }
   let size = 0;
   const chunks = [];
   for await (const chunk of req) {
     size += chunk.length;
-    if (size <= MAX_BODY_BYTES) chunks.push(chunk);
+    if (size > MAX_BODY_BYTES) throw new Error("Request is too large.");
+    chunks.push(chunk);
   }
-  if (size > MAX_BODY_BYTES) throw new Error("Request is too large.");
   return JSON.parse(Buffer.concat(chunks).toString("utf8"));
 }
 

@@ -1,0 +1,481 @@
+use reqwest::header::HeaderValue;
+use reqwest::{Client, Url};
+use serde::Deserialize;
+use std::future::Future;
+use std::time::Duration;
+
+use crate::error::{AppError, AppResult};
+use crate::openai::{GenerateInput, GenerateResult};
+
+const DEFAULT_PROXY_URL: &str = "http://127.0.0.1:8787";
+const MAX_RESPONSE_BYTES: usize = 512 * 1024;
+const MAX_DEVICE_ID_LEN: usize = 128;
+
+pub struct ProxyClient(Client);
+
+impl ProxyClient {
+    pub fn new() -> Result<Self, reqwest::Error> {
+        Client::builder()
+            .timeout(Duration::from_secs(60))
+            .redirect(reqwest::redirect::Policy::none())
+            .build()
+            .map(Self)
+    }
+}
+
+pub fn configured_base_url() -> &'static str {
+    option_env!("NEXT_PUBLIC_GHOSTWRITER_PROXY_URL")
+        .map(str::trim)
+        .filter(|value| !value.is_empty())
+        .unwrap_or(if cfg!(debug_assertions) {
+            DEFAULT_PROXY_URL
+        } else {
+            ""
+        })
+}
+
+pub fn validate_operation(operation: Option<&str>) -> AppResult<&'static str> {
+    match operation.unwrap_or("draft") {
+        "draft" => Ok("draft"),
+        "profile" => Ok("profile"),
+        "rewrite" => Ok("rewrite"),
+        _ => Err(AppError::Drafting("Invalid generation operation.")),
+    }
+}
+
+pub fn build_endpoint_url(base_url: &str, operation: Option<&str>) -> AppResult<Url> {
+    let op = validate_operation(operation)?;
+    let trimmed = base_url.trim().trim_end_matches('/');
+    if trimmed.is_empty() {
+        return Err(AppError::Proxy(
+            "Drafting service is not configured in this build.".into(),
+        ));
+    }
+    let mut url = Url::parse(trimmed)
+        .map_err(|_| AppError::Proxy("Invalid Ghostwriter proxy URL.".into()))?;
+
+    if !url.username().is_empty()
+        || url.password().is_some()
+        || url.query().is_some()
+        || url.fragment().is_some()
+    {
+        return Err(AppError::Proxy("Invalid Ghostwriter proxy URL.".into()));
+    }
+
+    let allowed = match url.scheme() {
+        "https" => url.host().is_some(),
+        "http" => is_loopback_host(&url),
+        _ => false,
+    };
+    if !allowed {
+        return Err(AppError::Proxy(
+            "Ghostwriter proxy URL must use HTTPS (or HTTP on localhost).".into(),
+        ));
+    }
+
+    url.path_segments_mut()
+        .map_err(|_| AppError::Proxy("Invalid Ghostwriter proxy URL.".into()))?
+        .pop_if_empty()
+        .push(op);
+
+    Ok(url)
+}
+
+fn is_loopback_host(url: &Url) -> bool {
+    let Some(host) = url.host_str() else {
+        return false;
+    };
+    if host.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    let normalized = host
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(host);
+    normalized
+        .parse::<std::net::IpAddr>()
+        .is_ok_and(|ip| ip.is_loopback())
+}
+
+#[derive(Deserialize)]
+struct ProxyErrorBody {
+    error: Option<String>,
+}
+
+async fn read_bounded_body(mut response: reqwest::Response) -> AppResult<Vec<u8>> {
+    if response
+        .content_length()
+        .is_some_and(|len| len > MAX_RESPONSE_BYTES as u64)
+    {
+        return Err(AppError::Proxy(
+            "Ghostwriter proxy response was too large.".into(),
+        ));
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response.chunk().await.map_err(|_| {
+        AppError::Proxy("Could not read response from the Ghostwriter proxy.".into())
+    })? {
+        if bytes.len().saturating_add(chunk.len()) > MAX_RESPONSE_BYTES {
+            return Err(AppError::Proxy(
+                "Ghostwriter proxy response was too large.".into(),
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(bytes)
+}
+
+pub async fn generate(
+    client: &ProxyClient,
+    base_url: &str,
+    operation: Option<&str>,
+    device_id: Option<&str>,
+    input: &GenerateInput,
+) -> AppResult<GenerateResult> {
+    let url = build_endpoint_url(base_url, operation)?;
+    let mut request = client.0.post(url).json(input);
+    if let Some(device) = device_id.map(str::trim).filter(|value| !value.is_empty()) {
+        if device.len() <= MAX_DEVICE_ID_LEN && device.bytes().all(|b| b.is_ascii_graphic()) {
+            if let Ok(value) = HeaderValue::from_str(device) {
+                request = request.header("X-Ghostwriter-Device", value);
+            }
+        }
+    }
+
+    let response = request.send().await.map_err(|_| {
+        AppError::Proxy("Could not reach the Ghostwriter proxy. Check that it is running.".into())
+    })?;
+    let status = response.status();
+    let body = read_bounded_body(response).await?;
+
+    if !status.is_success() {
+        if let Ok(parsed) = serde_json::from_slice::<ProxyErrorBody>(&body) {
+            if let Some(message) = parsed
+                .error
+                .map(|msg| msg.trim().to_owned())
+                .filter(|msg| !msg.is_empty())
+            {
+                return Err(AppError::Proxy(message));
+            }
+        }
+        return Err(AppError::Proxy(format!(
+            "Ghostwriter proxy returned HTTP {}.",
+            status.as_u16()
+        )));
+    }
+
+    let result: GenerateResult = serde_json::from_slice(&body)
+        .map_err(|_| AppError::Proxy("Ghostwriter proxy returned an invalid response.".into()))?;
+    if result.text.trim().is_empty() {
+        return Err(AppError::Proxy(
+            "Ghostwriter proxy did not return a draft.".into(),
+        ));
+    }
+    Ok(result)
+}
+
+pub async fn dispatch_generate<F, Fut>(
+    key: Option<String>,
+    direct: F,
+    proxy_client: &ProxyClient,
+    base_url: &str,
+    operation: Option<&str>,
+    device_id: Option<&str>,
+    input: GenerateInput,
+) -> AppResult<GenerateResult>
+where
+    F: FnOnce(String, GenerateInput) -> Fut,
+    Fut: Future<Output = AppResult<GenerateResult>>,
+{
+    input.validate()?;
+    if let Some(api_key) = key {
+        return direct(api_key, input).await;
+    }
+    generate(proxy_client, base_url, operation, device_id, &input).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::{json, Value};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::mpsc;
+    use std::thread;
+
+    #[test]
+    fn unconfigured_service_fails_before_sending_private_writing() {
+        let error = build_endpoint_url("", Some("draft")).unwrap_err();
+        assert!(error.to_string().contains("not configured"));
+        if option_env!("NEXT_PUBLIC_GHOSTWRITER_PROXY_URL").is_none() {
+            assert_eq!(
+                configured_base_url(),
+                if cfg!(debug_assertions) {
+                    DEFAULT_PROXY_URL
+                } else {
+                    ""
+                }
+            );
+        }
+    }
+
+    struct CapturedRequest {
+        path: String,
+        headers: Vec<(String, String)>,
+        body: String,
+    }
+
+    fn spawn_single_response_server(
+        status_line: &'static str,
+        response_body: String,
+    ) -> (
+        String,
+        mpsc::Receiver<CapturedRequest>,
+        thread::JoinHandle<()>,
+    ) {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let (tx, rx) = mpsc::channel();
+        let handle = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut raw = Vec::new();
+            let mut buf = [0u8; 4096];
+            let mut header_end = None;
+            let mut content_length = 0usize;
+
+            loop {
+                let n = stream.read(&mut buf).unwrap();
+                if n == 0 {
+                    break;
+                }
+                raw.extend_from_slice(&buf[..n]);
+                if header_end.is_none() {
+                    if let Some(pos) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
+                        let end = pos + 4;
+                        header_end = Some(end);
+                        let head = String::from_utf8_lossy(&raw[..pos]);
+                        for line in head.lines().skip(1) {
+                            if let Some((k, v)) = line.split_once(':') {
+                                if k.eq_ignore_ascii_case("content-length") {
+                                    content_length = v.trim().parse().unwrap_or(0);
+                                }
+                            }
+                        }
+                    }
+                }
+                if let Some(end) = header_end {
+                    if raw.len() >= end + content_length {
+                        break;
+                    }
+                }
+            }
+
+            let end = header_end.unwrap();
+            let head = String::from_utf8_lossy(&raw[..end - 4]);
+            let mut lines = head.lines();
+            let request_line = lines.next().unwrap_or("");
+            let path = request_line
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("")
+                .to_owned();
+            let headers = lines
+                .filter_map(|line| {
+                    line.split_once(':')
+                        .map(|(k, v)| (k.trim().to_ascii_lowercase(), v.trim().to_owned()))
+                })
+                .collect();
+            let body = String::from_utf8_lossy(&raw[end..end + content_length]).into_owned();
+            let _ = tx.send(CapturedRequest {
+                path,
+                headers,
+                body,
+            });
+
+            let reply = format!(
+                "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                response_body.len(),
+                response_body
+            );
+            let _ = stream.write_all(reply.as_bytes());
+            let _ = stream.flush();
+        });
+        (format!("http://{addr}"), rx, handle)
+    }
+
+    fn sample_input() -> GenerateInput {
+        serde_json::from_value(json!({
+            "systemPrompt": "Write concisely.",
+            "messages": [{ "role": "user", "content": "Say hello." }],
+            "temperature": 0.4,
+            "maxOutputTokens": 512
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn validates_proxy_urls_and_operations() {
+        assert_eq!(
+            build_endpoint_url("https://proxy.example.com/", None)
+                .unwrap()
+                .as_str(),
+            "https://proxy.example.com/draft"
+        );
+        assert_eq!(
+            build_endpoint_url("https://proxy.example.com/v1/", Some("rewrite"))
+                .unwrap()
+                .as_str(),
+            "https://proxy.example.com/v1/rewrite"
+        );
+        assert_eq!(
+            build_endpoint_url("http://127.0.0.1:8787", Some("profile"))
+                .unwrap()
+                .as_str(),
+            "http://127.0.0.1:8787/profile"
+        );
+        assert_eq!(
+            build_endpoint_url("http://localhost:8787", Some("draft"))
+                .unwrap()
+                .as_str(),
+            "http://localhost:8787/draft"
+        );
+        assert_eq!(
+            build_endpoint_url("http://[::1]:8787", Some("draft"))
+                .unwrap()
+                .as_str(),
+            "http://[::1]:8787/draft"
+        );
+
+        assert!(build_endpoint_url("http://proxy.example.com", Some("draft")).is_err());
+        assert!(build_endpoint_url("http://192.168.1.10:8787", Some("draft")).is_err());
+        assert!(build_endpoint_url("ftp://127.0.0.1:8787", Some("draft")).is_err());
+        assert!(build_endpoint_url("https://user:pass@proxy.example.com", Some("draft")).is_err());
+        assert!(build_endpoint_url("https://proxy.example.com?x=1", Some("draft")).is_err());
+        assert!(build_endpoint_url("https://proxy.example.com#frag", Some("draft")).is_err());
+        assert!(build_endpoint_url("https://proxy.example.com", Some("../admin")).is_err());
+        assert!(build_endpoint_url("https://proxy.example.com", Some("")).is_err());
+    }
+
+    #[tokio::test]
+    async fn forwards_route_device_header_and_clean_json_payload() {
+        let (base_url, rx, handle) = spawn_single_response_server(
+            "200 OK",
+            json!({
+                "text": "Hello from hosted proxy.",
+                "finishReason": "stop",
+                "model": "gpt-4.1-mini"
+            })
+            .to_string(),
+        );
+        let client = ProxyClient::new().unwrap();
+        let input = sample_input();
+
+        let result = generate(
+            &client,
+            &base_url,
+            Some("rewrite"),
+            Some("11111111-2222-3333-4444-555555555555"),
+            &input,
+        )
+        .await
+        .unwrap();
+
+        handle.join().unwrap();
+        let captured = rx.recv().unwrap();
+        assert_eq!(captured.path, "/rewrite");
+        assert!(captured.headers.iter().any(|(k, v)| {
+            k == "x-ghostwriter-device" && v == "11111111-2222-3333-4444-555555555555"
+        }));
+        let payload: Value = serde_json::from_str(&captured.body).unwrap();
+        assert_eq!(payload["systemPrompt"], "Write concisely.");
+        assert_eq!(payload["messages"][0]["content"], "Say hello.");
+        assert!(payload.get("userPrompt").is_none());
+        assert_eq!(payload["temperature"], 0.4);
+        assert_eq!(payload["maxOutputTokens"], 512);
+
+        assert_eq!(result.text, "Hello from hosted proxy.");
+        assert_eq!(result.finish_reason, "stop");
+        assert_eq!(result.model, "gpt-4.1-mini");
+    }
+
+    #[tokio::test]
+    async fn preserves_proxy_quota_429_and_non_json_http_errors() {
+        let client = ProxyClient::new().unwrap();
+        let input = sample_input();
+
+        let (base_url, _rx, handle) = spawn_single_response_server(
+            "429 Too Many Requests",
+            json!({ "error": "Daily drafting limit reached. Try again tomorrow." }).to_string(),
+        );
+        let err = generate(&client, &base_url, Some("draft"), None, &input)
+            .await
+            .unwrap_err();
+        handle.join().unwrap();
+        assert_eq!(
+            err.to_string(),
+            "Daily drafting limit reached. Try again tomorrow."
+        );
+
+        let (base_url, _rx, handle) =
+            spawn_single_response_server("502 Bad Gateway", "upstream error".into());
+        let err = generate(&client, &base_url, None, None, &input)
+            .await
+            .unwrap_err();
+        handle.join().unwrap();
+        assert_eq!(err.to_string(), "Ghostwriter proxy returned HTTP 502.");
+    }
+
+    #[tokio::test]
+    async fn no_key_dispatches_to_proxy_and_key_override_dispatches_direct() {
+        let client = ProxyClient::new().unwrap();
+        let (base_url, rx, handle) = spawn_single_response_server(
+            "200 OK",
+            json!({
+                "text": "Proxied draft",
+                "finishReason": "stop",
+                "model": "gpt-4.1-mini"
+            })
+            .to_string(),
+        );
+
+        let proxied = dispatch_generate(
+            None,
+            |_key, _input| async { panic!("direct path must not run without a Keychain key") },
+            &client,
+            &base_url,
+            None,
+            None,
+            sample_input(),
+        )
+        .await
+        .unwrap();
+        handle.join().unwrap();
+        let captured = rx.recv().unwrap();
+        assert_eq!(captured.path, "/draft");
+        assert!(!captured
+            .headers
+            .iter()
+            .any(|(k, _)| k == "x-ghostwriter-device"));
+        assert_eq!(proxied.text, "Proxied draft");
+
+        let direct = dispatch_generate(
+            Some("sk-override".into()),
+            |key, _input| async move {
+                assert_eq!(key, "sk-override");
+                Ok(GenerateResult {
+                    text: "Direct draft".into(),
+                    finish_reason: "stop".into(),
+                    model: "gpt-4.1-mini".into(),
+                })
+            },
+            &client,
+            "http://127.0.0.1:1",
+            Some("draft"),
+            None,
+            sample_input(),
+        )
+        .await
+        .unwrap();
+        assert_eq!(direct.text, "Direct draft");
+    }
+}

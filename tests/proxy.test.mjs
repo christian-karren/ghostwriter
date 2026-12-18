@@ -8,6 +8,7 @@ import { test } from "node:test";
 import { createBudget } from "../server/budget.mjs";
 import { createOpenAI, DEFAULT_RATES } from "../server/openai.mjs";
 import { createProxy } from "../server/proxy.mjs";
+import { EMAIL_RESPONSE_FORMAT, EMAIL_FORMAT_TOKENS } from "../shared/email-format.mjs";
 
 test("accounts for pending reservations; actual token usage and UTC reset control the cap", () => {
   let utc = Date.UTC(2025, 0, 1, 23);
@@ -84,4 +85,63 @@ test("an explicit upstream rejection releases spend and token reservations", asy
   assert.equal((await send()).status, 502);
   assert.equal((await send()).status, 200);
   assert.equal(calls, 2);
+});
+
+test("proxy validates and preserves multi-turn drafting input", async (t) => {
+  const reservations = [];
+  const budget = {
+    reserve(_ids, usage) {
+      reservations.push(usage);
+      return { settle: () => ({ cost: 0, total: 0 }) };
+    },
+  };
+  const upstream = [];
+  const generate = createOpenAI({
+    key: "stub-key",
+    fetchImpl: async (_url, { body }) => {
+      upstream.push(JSON.parse(body));
+      return Response.json({ choices: [{ message: { content: "Reply" } }], usage: { prompt_tokens: 12, completion_tokens: 2 } });
+    },
+  });
+  const proxy = createProxy({ budget, generate, log: () => {} });
+  proxy.listen(0, "127.0.0.1");
+  t.after(() => proxy.close());
+  await once(proxy, "listening");
+  const messages = [{ role: "user", content: "First" }, { role: "assistant", content: "Draft" }, { role: "user", content: "Révise" }];
+  const send = (input) => fetch(`http://127.0.0.1:${proxy.address().port}/draft`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ systemPrompt: "Style", maxOutputTokens: 50, ...input }),
+  });
+  assert.equal((await send({ messages })).status, 200);
+  assert.equal((await send({ messages, userPrompt: "Conflicting" })).status, 400);
+  assert.equal((await send({ messages: [{ role: "system", content: "Invalid" }, ...messages] })).status, 400);
+  assert.deepEqual(upstream.map((request) => request.messages), [[{ role: "system", content: "Style" }, ...messages]]);
+  assert.deepEqual(reservations, [{ input: 246, output: 50 }]);
+  assert.equal((await send({ messages, responseFormat: "email" })).status, 200);
+  assert.deepEqual(upstream.at(-1).response_format, EMAIL_RESPONSE_FORMAT);
+  assert.deepEqual(reservations.at(-1), { input: 246 + EMAIL_FORMAT_TOKENS, output: 50 });
+  assert.equal((await send({ messages, responseFormat: "arbitrary" })).status, 400);
+  assert.equal(upstream.length, 2);
+});
+
+test("proxy rejects oversized request bodies with 413 without calling OpenAI", async (t) => {
+  let called = false;
+  const budget = createBudget({ dailyRequests: 10, dailyTokens: 10_000, maxSpend: 1, rates: DEFAULT_RATES });
+  const proxy = createProxy({
+    budget,
+    generate: async () => { called = true; return { text: "", finishReason: "stop", model: "gpt-4.1-mini", usage: { input: 1, output: 1 } }; },
+    log: () => {},
+  });
+  proxy.listen(0, "127.0.0.1");
+  t.after(() => proxy.close());
+  await once(proxy, "listening");
+  const oversized = JSON.stringify({ systemPrompt: "Style", userPrompt: "a".repeat(300 * 1024), maxOutputTokens: 50 });
+  const response = await fetch(`http://127.0.0.1:${proxy.address().port}/draft`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: oversized,
+  });
+  assert.equal(response.status, 413);
+  assert.equal(called, false);
 });

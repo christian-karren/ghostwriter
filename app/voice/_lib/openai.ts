@@ -1,19 +1,44 @@
 "use client";
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import type { ChatTurn } from "./types";
+import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
+import { hasDraftPlaceholder, type inferEmailIdentity } from "./emailIdentity.mjs";
+import { renderStructuredEmail } from "./emailDraft.mjs";
+import { MAX_BODY_BYTES } from "../../../shared/request-limits.mjs";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
 
-type GenerateOptions = {
+function validatedProxyUrl(operation: string): string {
+  let url: URL;
+  try {
+    url = new URL(BASE_URL);
+  } catch {
+    throw new Error("Invalid Ghostwriter proxy URL.");
+  }
+  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname.toLowerCase());
+  const allowed = (url.protocol === "https:" && Boolean(url.hostname)) || (url.protocol === "http:" && loopback);
+  if (!allowed || url.username || url.password || url.search || url.hash) {
+    throw new Error("Ghostwriter proxy URL must use HTTPS (or HTTP on localhost).");
+  }
+  return `${url.origin}${url.pathname.replace(/\/+$/, "")}/${operation}`;
+}
+
+type TransportOptions = {
   operation?: "draft" | "profile" | "rewrite";
   systemPrompt: string;
-  userPrompt: string;
   temperature?: number;
   maxOutputTokens?: number;
+  responseFormat?: "email";
+} & ({ userPrompt: string; messages?: never } | { messages: ChatTurn[]; userPrompt?: never });
+
+type GenerateOptions = TransportOptions & {
+  styleRates?: ReturnType<typeof voicePatternRates>;
+  draftOutput?: { format?: "email" | "tweet" | "blog"; emailIdentity?: ReturnType<typeof inferEmailIdentity>; emailInstruction?: string; emailContext?: string };
 };
 
-export type GenerateResult = {
+type GenerateResult = {
   text: string;
   finishReason: string;
   model: string;
@@ -31,10 +56,28 @@ function deviceId() {
   }
 }
 
-export async function generateText({ operation = "draft", ...request }: GenerateOptions): Promise<GenerateResult> {
+export async function generateText({ styleRates, draftOutput, ...request }: GenerateOptions): Promise<GenerateResult> {
+  const send = async (input: TransportOptions) => {
+    const result = await sendOnce(draftOutput?.emailIdentity ? { ...input, responseFormat: "email" } : input);
+    if (!draftOutput) return result;
+    if (draftOutput.emailIdentity && /^(length|max_tokens)$/i.test(result.finishReason)) throw new Error("The email was too long to finish. Your current draft is unchanged; ask for a shorter email.");
+    const text = draftOutput.emailIdentity ? renderStructuredEmail(result.text, draftOutput.emailIdentity, draftOutput.emailInstruction ?? "", draftOutput.emailContext) : result.text;
+    if (hasDraftPlaceholder(text, draftOutput.format === "blog")) throw new Error("Draft contained placeholders. Your current draft is unchanged; try again with more detail.");
+    return { ...result, text };
+  };
+  return styleRates && request.messages
+    ? generateWithVoiceRetry({ ...request, messages: request.messages }, send, styleRates)
+    : send(request);
+}
+
+async function sendOnce({ operation = "draft", ...request }: TransportOptions): Promise<GenerateResult> {
+  const body = JSON.stringify(request);
+  if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) {
+    throw new Error(`This request exceeds Ghostwriter’s ${MAX_BODY_BYTES / 1024} KiB limit. Shorten your instructions or draft, or remove some attached context.`);
+  }
   if (isTauri()) {
     try {
-      return await invoke<GenerateResult>("generate_text", { input: request });
+      return await invoke<GenerateResult>("generate_text", { input: request, operation, deviceId: deviceId() });
     } catch (error) {
       throw new Error(typeof error === "string" ? error : "Ghostwriter could not complete this request.");
     }
@@ -44,10 +87,12 @@ export async function generateText({ operation = "draft", ...request }: Generate
   const device = deviceId();
   if (device) headers["X-Ghostwriter-Device"] = device;
 
-  const response = await fetch(`${BASE_URL}/${operation}`, {
+  const response = await fetch(validatedProxyUrl(operation), {
     method: "POST",
     headers,
-    body: JSON.stringify(request),
+    cache: "no-store",
+    redirect: "error",
+    body,
   }).catch(() => {
     throw new Error("Could not reach the Ghostwriter proxy. Check that it is running.");
   });

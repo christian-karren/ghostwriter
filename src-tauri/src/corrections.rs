@@ -16,13 +16,23 @@ pub struct Correction {
     #[serde(default)]
     pub note: String,
     pub lessons: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
 
 fn filename_for(c: &Correction) -> String {
     let ts = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(c.created_at)
         .unwrap_or_else(|| chrono::Utc::now())
         .format("%Y-%m-%dT%H-%M-%SZ");
-    let short = c.id.chars().take(8).collect::<String>();
+    let short: String = c
+        .id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
+    let short = if short.is_empty() { "id".to_string() } else { short };
     let slug = slug::slugify(if c.request.is_empty() { "correction" } else { c.request.as_str() });
     let trimmed: String = slug.chars().take(40).collect();
     let trimmed = trimmed.trim_end_matches('-');
@@ -73,12 +83,6 @@ pub async fn list(root: &DataRoot) -> AppResult<Vec<Correction>> {
     }
     out.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(out)
-}
-
-pub async fn read(root: &DataRoot, id: &str) -> AppResult<Correction> {
-    let path = find_path_by_id(root, id).await?;
-    let bytes = tokio::fs::read(&path).await?;
-    Ok(serde_json::from_slice(&bytes)?)
 }
 
 pub async fn append(root: &DataRoot, c: Correction) -> AppResult<Correction> {

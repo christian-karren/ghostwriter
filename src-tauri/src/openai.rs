@@ -20,11 +20,33 @@ const GENERATION_FAILED: AppError =
 #[serde(rename_all = "camelCase")]
 pub struct GenerateInput {
     system_prompt: String,
-    user_prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    user_prompt: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    messages: Option<Vec<ChatTurn>>,
     #[serde(default = "default_temperature")]
     temperature: f64,
     #[serde(default = "default_max_output_tokens")]
     max_output_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<ResponseFormat>,
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ResponseFormat {
+    Email,
+}
+
+fn email_response_format() -> serde_json::Value {
+    serde_json::json!({
+        "type": "json_schema",
+        "json_schema": {
+            "name": "ghostwriter_email_v1",
+            "strict": true,
+            "schema": serde_json::from_str::<serde_json::Value>(include_str!("../../shared/email-response.schema.json")).expect("valid bundled email schema")
+        }
+    })
 }
 
 fn default_temperature() -> f64 {
@@ -33,6 +55,28 @@ fn default_temperature() -> f64 {
 
 fn default_max_output_tokens() -> u64 {
     2048
+}
+
+#[derive(Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+enum ChatRole {
+    User,
+    Assistant,
+}
+
+impl ChatRole {
+    fn as_str(&self) -> &'static str {
+        match self {
+            Self::User => "user",
+            Self::Assistant => "assistant",
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize)]
+struct ChatTurn {
+    role: ChatRole,
+    content: String,
 }
 
 #[derive(Serialize)]
@@ -44,15 +88,23 @@ struct Message<'a> {
 #[derive(Serialize)]
 struct CompletionRequest<'a> {
     model: &'static str,
-    messages: [Message<'a>; 2],
+    messages: Vec<Message<'a>>,
     temperature: f64,
     max_completion_tokens: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response_format: Option<serde_json::Value>,
 }
 
 impl GenerateInput {
     pub fn validate(&self) -> AppResult<()> {
+        let valid_input = match (&self.user_prompt, &self.messages) {
+            (Some(prompt), None) => !prompt.trim().is_empty(),
+            (None, Some(turns)) => matches!(turns.last().map(|turn| &turn.role), Some(ChatRole::User))
+                && turns.iter().all(|turn| !turn.content.trim().is_empty()),
+            _ => false,
+        };
         if self.system_prompt.trim().is_empty()
-            || self.user_prompt.trim().is_empty()
+            || !valid_input
             || !(0.0..=1.0).contains(&self.temperature)
             || !(1..=8192).contains(&self.max_output_tokens)
         {
@@ -65,26 +117,36 @@ impl GenerateInput {
     }
 
     fn request(&self) -> CompletionRequest<'_> {
+        let mut messages = vec![Message {
+            role: "system",
+            content: &self.system_prompt,
+        }];
+        if let Some(turns) = &self.messages {
+            messages.extend(turns.iter().map(|turn| Message {
+                role: turn.role.as_str(),
+                content: &turn.content,
+            }));
+        } else if let Some(prompt) = &self.user_prompt {
+            messages.push(Message {
+                role: "user",
+                content: prompt,
+            });
+        }
         CompletionRequest {
             model: MODEL,
-            messages: [
-                Message {
-                    role: "system",
-                    content: &self.system_prompt,
-                },
-                Message {
-                    role: "user",
-                    content: &self.user_prompt,
-                },
-            ],
+            messages,
             temperature: self.temperature,
             max_completion_tokens: self.max_output_tokens,
+            response_format: self.response_format.as_ref().map(|_| email_response_format()),
         }
     }
 
     fn estimate(&self) -> Usage {
         Usage {
-            input: (self.system_prompt.len() + self.user_prompt.len() + 128) as u64,
+            input: (self.system_prompt.len() + 128 + self.response_format.as_ref().map_or(0, |_| serde_json::to_vec(&email_response_format()).expect("serializable schema").len()) + self.messages.as_ref().map_or_else(
+                || self.user_prompt.as_ref().map_or(0, String::len),
+                |turns| turns.iter().map(|turn| turn.content.len() + 32).sum(),
+            )) as u64,
             output: self.max_output_tokens,
         }
     }
@@ -115,12 +177,14 @@ struct CompletionResponse {
     usage: CompletionUsage,
 }
 
-#[derive(Serialize)]
+#[derive(Debug, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerateResult {
-    text: String,
-    finish_reason: String,
-    model: String,
+    pub text: String,
+    #[serde(default)]
+    pub finish_reason: String,
+    #[serde(default)]
+    pub model: String,
 }
 
 pub fn client() -> Result<Client, reqwest::Error> {
@@ -259,6 +323,22 @@ mod tests {
     }
 
     #[test]
+    fn email_mode_matches_the_proxy_schema_and_reserves_its_input() {
+        let mut input: GenerateInput = serde_json::from_value(json!({
+            "systemPrompt": "System", "userPrompt": "Draft", "responseFormat": "email"
+        })).unwrap();
+        input.validate().unwrap();
+        let request = serde_json::to_value(input.request()).unwrap();
+        assert_eq!(request["response_format"], email_response_format());
+        let reserved = input.estimate().input;
+        input.response_format = None;
+        assert_eq!(reserved - input.estimate().input, serde_json::to_vec(&email_response_format()).unwrap().len() as u64);
+        assert!(serde_json::from_value::<GenerateInput>(json!({
+            "systemPrompt": "System", "userPrompt": "Draft", "responseFormat": "arbitrary"
+        })).is_err());
+    }
+
+    #[test]
     fn custom_parameters_are_forwarded_only_within_proxy_limits() {
         let mut input: GenerateInput = serde_json::from_value(json!({
             "systemPrompt": "System",
@@ -274,7 +354,7 @@ mod tests {
         input.max_output_tokens = 8193;
         assert!(input.validate().is_err());
         input.max_output_tokens = 8192;
-        input.user_prompt = "x".repeat(MAX_BODY_BYTES);
+        input.user_prompt = Some("x".repeat(MAX_BODY_BYTES));
         assert!(input.validate().is_err());
     }
 }

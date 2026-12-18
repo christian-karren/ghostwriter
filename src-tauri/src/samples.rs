@@ -14,6 +14,12 @@ pub struct SampleMeta {
     pub short_id: String,
     pub name: String,
     pub kind: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source_date: Option<i64>,
     pub raw_path: String,
     pub extracted_path: Option<String>,
     pub content_hash: String,
@@ -28,6 +34,9 @@ pub struct SampleMeta {
 pub struct AddSampleInput {
     pub name: String,
     pub kind: String,
+    pub voice_id: Option<String>,
+    pub format: Option<String>,
+    pub source_date: Option<i64>,
     pub bytes: Vec<u8>,
     pub mime_type: Option<String>,
     pub extracted_text: Option<String>,
@@ -38,6 +47,7 @@ pub struct AddSampleInput {
 pub struct UpdateSampleInput {
     pub name: Option<String>,
     pub text: Option<String>,
+    pub format: Option<String>,
 }
 
 #[derive(Debug, Serialize)]
@@ -52,12 +62,58 @@ fn now_ms() -> i64 {
 }
 
 fn short_id_from(uuid: Uuid) -> String {
-    let bytes = uuid.as_bytes();
-    let hex = format!(
-        "{:02x}{:02x}{:02x}{:02x}",
-        bytes[0], bytes[1], bytes[2], bytes[3]
-    );
-    hex
+    uuid.simple().to_string()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn samples_with_same_timestamp_have_distinct_filenames() {
+        let first = Uuid::parse_str("01234567-89ab-7000-8000-000000000001").unwrap();
+        let second = Uuid::parse_str("01234567-89ab-7000-8000-000000000002").unwrap();
+        assert_ne!(
+            raw_filename("pasted-writing", &short_id_from(first), "txt"),
+            raw_filename("pasted-writing", &short_id_from(second), "txt"),
+        );
+    }
+
+    #[tokio::test]
+    async fn renamed_samples_replace_the_original_metadata_record() {
+        let root = DataRoot(std::env::temp_dir().join(format!("ghostwriter-rename-{}", Uuid::now_v7())));
+        root.ensure_all().await.unwrap();
+        for extracted in [None, Some("Extracted words".to_string())] {
+            let expected_text = extracted.clone().unwrap_or_else(|| "Original words".into());
+            let mime = if extracted.is_some() { "application/pdf" } else { "text/plain" };
+            let sample = add(&root, AddSampleInput {
+                name: "Original document".into(), kind: "file".into(),
+                voice_id: None, format: None, source_date: None,
+                bytes: b"Original words".to_vec(),
+                mime_type: Some(mime.into()),
+                extracted_text: extracted,
+            }).await.unwrap();
+            let metadata_path = find_meta_path_by_id(&root, &sample.id).await.unwrap();
+            for name in ["Renamed document", "Renamed again"] {
+                update(&root, &sample.id, UpdateSampleInput {
+                    name: Some(name.into()), text: None, format: Some("email".into()),
+                }).await.unwrap();
+                // The atomic commit must replace this record, not create a second
+                // one and rely on post-commit deletion to avoid duplicate IDs.
+                let committed = read_meta_at(&metadata_path).await.unwrap();
+                assert_eq!(committed.name, name);
+                assert_eq!(committed.format.as_deref(), Some("email"));
+                let records = list(&root).await.unwrap();
+                assert_eq!(records.iter().filter(|meta| meta.id == sample.id).count(), 1);
+                let loaded = read(&root, &sample.id).await.unwrap();
+                assert_eq!(loaded.meta.name, name);
+                assert_eq!(loaded.text, expected_text);
+            }
+            delete(&root, &sample.id).await.unwrap();
+            assert!(list(&root).await.unwrap().is_empty());
+        }
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
+    }
 }
 
 fn ext_from_mime_or_name(mime: Option<&str>, name: &str) -> String {
@@ -108,6 +164,13 @@ fn meta_filename(slug: &str, short_id: &str) -> String {
     format!("{slug}-{short_id}.json")
 }
 
+fn resolve_sample_file(dir: &Path, rel: &str, prefix: &str) -> AppResult<PathBuf> {
+    let filename = rel
+        .strip_prefix(prefix)
+        .ok_or_else(|| AppError::Invalid(format!("unsafe sample path: {rel}")))?;
+    safe_join(dir, filename)
+}
+
 async fn read_meta_at(path: &Path) -> AppResult<SampleMeta> {
     let bytes = tokio::fs::read(path).await?;
     let meta: SampleMeta = serde_json::from_slice(&bytes)?;
@@ -121,7 +184,9 @@ async fn find_meta_path_by_id(root: &DataRoot, id: &str) -> AppResult<PathBuf> {
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        let meta = read_meta_at(&path).await?;
+        let Ok(meta) = read_meta_at(&path).await else {
+            continue;
+        };
         if meta.id == id {
             return Ok(path);
         }
@@ -141,7 +206,9 @@ pub async fn list(root: &DataRoot) -> AppResult<Vec<SampleMeta>> {
         if path.extension().and_then(|s| s.to_str()) != Some("json") {
             continue;
         }
-        metas.push(read_meta_at(&path).await?);
+        if let Ok(meta) = read_meta_at(&path).await {
+            metas.push(meta);
+        }
     }
     metas.sort_by(|a, b| b.created_at.cmp(&a.created_at));
     Ok(metas)
@@ -151,9 +218,9 @@ pub async fn read(root: &DataRoot, id: &str) -> AppResult<SamplePayload> {
     let meta_path = find_meta_path_by_id(root, id).await?;
     let meta = read_meta_at(&meta_path).await?;
     let text_path = if let Some(ref ep) = meta.extracted_path {
-        root.0.join(ep)
+        resolve_sample_file(&root.samples_extracted(), ep, "samples/extracted/")?
     } else {
-        root.0.join(&meta.raw_path)
+        resolve_sample_file(&root.samples_raw(), &meta.raw_path, "samples/raw/")?
     };
     let text = tokio::fs::read_to_string(&text_path).await?;
     Ok(SamplePayload { meta, text })
@@ -191,6 +258,9 @@ pub async fn add(root: &DataRoot, input: AddSampleInput) -> AppResult<SampleMeta
         short_id: short.clone(),
         name: input.name,
         kind: input.kind,
+        voice_id: input.voice_id,
+        format: input.format,
+        source_date: input.source_date,
         raw_path: raw_rel,
         extracted_path: extracted_rel,
         content_hash,
@@ -217,7 +287,7 @@ pub async fn update(root: &DataRoot, id: &str, input: UpdateSampleInput) -> AppR
     let new_raw_name = raw_filename(&new_slug, &short, &meta.ext);
     let new_raw_rel = format!("samples/raw/{new_raw_name}");
     let new_raw_abs = safe_join(&root.samples_raw(), &new_raw_name)?;
-    let old_raw_abs = root.0.join(&meta.raw_path);
+    let old_raw_abs = resolve_sample_file(&root.samples_raw(), &meta.raw_path, "samples/raw/")?;
 
     if let Some(text) = input.text {
         if meta.extracted_path.is_some() {
@@ -241,7 +311,8 @@ pub async fn update(root: &DataRoot, id: &str, input: UpdateSampleInput) -> AppR
         let new_ext_name = extracted_filename(&new_slug, &short);
         let new_ext_rel = format!("samples/extracted/{new_ext_name}");
         let new_ext_abs = safe_join(&root.samples_extracted(), &new_ext_name)?;
-        let old_ext_abs = root.0.join(old_ext_rel);
+        let old_ext_abs =
+            resolve_sample_file(&root.samples_extracted(), old_ext_rel, "samples/extracted/")?;
         if new_ext_abs != old_ext_abs && old_ext_abs.exists() {
             tokio::fs::rename(&old_ext_abs, &new_ext_abs).await?;
             meta.extracted_path = Some(new_ext_rel);
@@ -251,26 +322,33 @@ pub async fn update(root: &DataRoot, id: &str, input: UpdateSampleInput) -> AppR
     if let Some(n) = input.name {
         meta.name = n;
     }
+    if let Some(format) = input.format {
+        meta.format = Some(format);
+    }
     meta.updated_at = now_ms();
 
-    let new_meta_name = meta_filename(&new_slug, &short);
-    let new_meta_abs = safe_join(&root.samples_meta(), &new_meta_name)?;
-    if new_meta_abs != meta_path && meta_path.exists() {
-        tokio::fs::remove_file(&meta_path).await.ok();
-    }
-    write_atomic(&new_meta_abs, &serde_json::to_vec_pretty(&meta)?).await?;
+    // Metadata is addressed by sample ID, not display name. Replace the existing
+    // record atomically so an exit after commit cannot leave a stale duplicate.
+    write_atomic(&meta_path, &serde_json::to_vec_pretty(&meta)?).await?;
     Ok(meta)
 }
 
 pub async fn delete(root: &DataRoot, id: &str) -> AppResult<()> {
     let meta_path = find_meta_path_by_id(root, id).await?;
     let meta = read_meta_at(&meta_path).await?;
-    let raw_abs = root.0.join(&meta.raw_path);
+    let raw_abs = resolve_sample_file(&root.samples_raw(), &meta.raw_path, "samples/raw/")?;
+    let extracted_abs = match meta.extracted_path.as_deref() {
+        Some(ep) => Some(resolve_sample_file(
+            &root.samples_extracted(),
+            ep,
+            "samples/extracted/",
+        )?),
+        None => None,
+    };
     if raw_abs.exists() {
         tokio::fs::remove_file(&raw_abs).await.ok();
     }
-    if let Some(ep) = meta.extracted_path {
-        let abs = root.0.join(&ep);
+    if let Some(abs) = extracted_abs {
         if abs.exists() {
             tokio::fs::remove_file(&abs).await.ok();
         }

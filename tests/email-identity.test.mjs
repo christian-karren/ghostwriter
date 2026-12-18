@@ -1,0 +1,159 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import { emailIdentityInstruction, hasDraftPlaceholder, inferEmailIdentity } from "../app/voice/_lib/emailIdentity.mjs";
+import { stripSentBody } from "../app/voice/_lib/sentMail.mjs";
+import { renderStructuredEmail } from "../app/voice/_lib/emailDraft.mjs";
+import { email, part } from "./email-fixture.mjs";
+
+test("profile defaults contain only the selected voice's authored email identity", () => {
+  const samples = [
+    { kind: "sent", content: "Hey Quinn!\n\nTomorrow works.\n\nBest,\nRiley" },
+    { voiceId: "author:devon", format: "email", content: "Dear Jamie,\n\nReady.\n\nRegards,\nDevon" },
+    { format: "blog", content: "Hello Alex!\n\nReady.\n\nCheers,\nMorgan" },
+  ];
+  const identity = inferEmailIdentity(samples, "self");
+  assert.equal(identity.greeting.word, "Hey");
+  assert.equal(identity.closing, "Best,");
+  assert.equal(identity.sender, "Riley");
+  assert.doesNotMatch(emailIdentityInstruction(identity), /Quinn|Devon|Morgan|Jamie/);
+  const templates = inferEmailIdentity([{ kind: "sent", content: "Hi [Recipient],\n\nReady.\n\nBest,\n[Your Name]" }], "self");
+  assert.equal(templates.greeting, undefined);
+  assert.equal(templates.sender, "");
+});
+
+test("correct model-owned identity is not reparsed as natural-language commands", () => {
+  const sources = [inferEmailIdentity([], "self"), inferEmailIdentity([{ kind: "sent", content: "Ready.\n\nBest,\nMorgan" }], "self")];
+  const response = JSON.stringify(email({ closing: part("Cheers,", "request", "Cheers"), sender: part("Riley") }));
+  for (const identity of sources) for (const instruction of [
+    "Signature: Cheers, Riley\nKeep it brief.", "Sign off, using Cheers, Riley.",
+    "Sign\noff using Cheers, Riley.", "End the reply: Cheers, Riley.",
+    "Use Cheers, Riley as the signature. Do not use Cheers, Riley Chen as the signature.",
+    "Do not use Cheers, Riley Chen as the signature. Use Cheers, Riley as the signature.",
+  ]) assert.equal(renderStructuredEmail(response, identity, instruction), "Tuesday works.\n\nCheers,\nRiley", instruction);
+});
+
+test("quoted evidence must support the full value, not a shared name prefix", () => {
+  const identity = inferEmailIdentity([], "self");
+  const instruction = "Do not sign off as Riley. Sign off as Riley Chen.";
+  const valid = email({ sender: part("Riley Chen") });
+  assert.equal(renderStructuredEmail(JSON.stringify(valid), identity, instruction), "Tuesday works.\n\nRiley Chen");
+  for (const [text, quote] of [["Riley", "Riley Chen"], ["Riley Chen", "Riley"], ["Neil", "Neil"]]) {
+    assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender: part(text, "request", quote) })), identity,
+      instruction + " Write to O'Neil."), /identity not supported/);
+  }
+});
+
+test("greeting components preserve requested names and equivalent Unicode typography", () => {
+  const identity = inferEmailIdentity([], "self");
+  const response = email({ salutation: part("Dear"), recipient: part("Taylor O'Neil", "request", "Taylor O’Neil"), greetingPunctuation: "," });
+  assert.equal(renderStructuredEmail(JSON.stringify(response), identity, "Reply to Taylor O’Neil. Use Dear as the greeting."), "Dear Taylor O'Neil,\n\nTuesday works.");
+  response.recipient = part("Dán", "request", "Da\u0301n");
+  assert.match(renderStructuredEmail(JSON.stringify(response), identity, "Reply to Da\u0301n. Use Dear."), /^Dear Dán,/);
+});
+
+test("possessive recipients remain literal names without admitting name substrings", () => {
+  const identity = inferEmailIdentity([], "self");
+  const response = JSON.stringify(email({ salutation: part("Dear"), recipient: part("Taylor"), greetingPunctuation: "," }));
+  assert.equal(renderStructuredEmail(response, identity, "Reply to Taylor’s email. Use Dear."), "Dear Taylor,\n\nTuesday works.");
+  assert.equal(renderStructuredEmail(response, identity, "Reply to Taylor's email. Use Dear."), "Dear Taylor,\n\nTuesday works.");
+  assert.throws(() => renderStructuredEmail(response, identity, "Reply to McTaylor. Use Dear."), /identity not supported/);
+});
+
+test("literal evidence follows non-spaced words without splitting compound names", () => {
+  const identity = inferEmailIdentity([], "self");
+  const japanese = email({ recipient: part("田中"), greetingPunctuation: "" });
+  assert.equal(renderStructuredEmail(JSON.stringify(japanese), identity, "田中さんに返信してください"), "田中\n\nTuesday works.");
+  for (const [name, fragments] of [
+    ["Anne-Marie", ["Anne", "Marie"]], ["Anne‐Marie", ["Anne", "Marie"]],
+    ["Anne‑Marie", ["Anne", "Marie"]], ["Gal·la", ["Gal", "la"]],
+  ]) {
+    const complete = email({ sender: part(name) });
+    assert.equal(renderStructuredEmail(JSON.stringify(complete), identity, `Sign as ${name}.`), `Tuesday works.\n\n${name}`);
+    for (const fragment of fragments) assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender: part(fragment) })), identity, `Sign as ${name}.`), /identity not supported/);
+  }
+});
+
+test("compact punctuation-delimited identity labels still ground literal values", () => {
+  const response = email({ salutation: part("Dear"), recipient: part("Anne"), greetingPunctuation: ",", sender: part("Riley") });
+  assert.equal(renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Greeting:Dear;To:Anne;Signature:Riley"), "Dear Anne,\n\nTuesday works.\n\nRiley");
+});
+
+test("Markdown connector punctuation delimits an exact recipient quote", () => {
+  const response = email({ recipient: part("Anne", "context"), greetingPunctuation: "," });
+  for (const marker of ["_", "__", "___"]) assert.equal(
+    renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Write a reply.", `Reply to ${marker}Anne${marker}.`),
+    "Anne,\n\nTuesday works.",
+  );
+});
+
+test("quoted Markdown recipients retain the supplied profile envelope", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Hey Quinn!\n\nReady.\n\nBest,\nRiley" }], "self");
+  for (const source of ["request", "context"]) for (const marker of ["_", "__", "___"]) for (const [open, close] of [["'", "'"], ["‘", "’"]]) {
+    const instruction = `Reply to ${marker}${open}Anne${close}${marker}.`;
+    const response = email({ salutation: part("Hey", "profile"), recipient: part("Anne", source), greetingPunctuation: "!", closing: part("Best,", "profile"), sender: part("Riley", "profile") });
+    assert.equal(renderStructuredEmail(JSON.stringify(response), identity, source === "request" ? instruction : "Write a reply.", source === "context" ? instruction : ""), "Hey Anne!\n\nTuesday works.\n\nBest,\nRiley");
+  }
+});
+
+test("missing word-segmentation API retains conservative literal validation", () => {
+  const segmenter = Intl.Segmenter;
+  Intl.Segmenter = undefined;
+  try {
+    const identity = inferEmailIdentity([], "self");
+    const response = email({ salutation: part("Dear"), recipient: part("Anne"), greetingPunctuation: "," });
+    assert.equal(renderStructuredEmail(JSON.stringify(response), identity, "Reply to _‘Anne’_. Use Dear."), "Dear Anne,\n\nTuesday works.");
+    for (const name of ["McAnne", "Anne-Marie"]) assert.throws(() => renderStructuredEmail(JSON.stringify(response), identity, `Reply to ${name}. Use Dear.`), /identity not supported/);
+    assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender: part("Gal") })), identity, "Sign as Gal·la."), /identity not supported/);
+  } finally {
+    Intl.Segmenter = segmenter;
+  }
+});
+
+test("unsupported names, attached-context quotes and invented profile values reject rather than rewrite", () => {
+  const identity = inferEmailIdentity([{ kind: "sent", content: "Ready.\n\nBest,\nMorgan" }], "self");
+  for (const sender of [part("Riley"), part("Riley", "profile"), part("Morgan Riley", "profile")]) {
+    assert.throws(() => renderStructuredEmail(JSON.stringify(email({ sender })), identity, "Reply to Taylor."), /identity not supported/);
+  }
+  const unsigned = email({ closing: part("Cheers,", "request", "Cheers") });
+  assert.equal(renderStructuredEmail(JSON.stringify(unsigned), identity, "Use Cheers without a name."), "Tuesday works.\n\nCheers,");
+  assert.equal(renderStructuredEmail(JSON.stringify(email()), identity, "Omit the greeting and ending."), "Tuesday works.");
+  assert.throws(() => renderStructuredEmail("{", identity, "Reply."), /could not finish/);
+});
+
+test("a generic fallback greeting requires an explicit recipient and no profile greeting", () => {
+  const response = email({ salutation: part("Hi", "default", ""), recipient: part("Taylor"), greetingPunctuation: "," });
+  assert.equal(renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Reply to Taylor."), "Hi Taylor,\n\nTuesday works.");
+  response.recipient = part();
+  assert.throws(() => renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Write an email."), /identity not supported/);
+});
+
+test("an explicitly named-only greeting needs no invented salutation", () => {
+  const identity = inferEmailIdentity([], "self");
+  const response = email({ recipient: part("Taylor"), greetingPunctuation: "," });
+  assert.equal(renderStructuredEmail(JSON.stringify(response), identity, "Open with only Taylor, then the body."), "Taylor,\n\nTuesday works.");
+  response.recipient = part();
+  assert.throws(() => renderStructuredEmail(JSON.stringify(response), identity, "Write it."), /identity not supported/);
+});
+
+test("sent-mail cleanup retains an authored closing above an automated footer", () => {
+  const content = stripSentBody("Hey Jamie!\n\nI’ll call tomorrow.\n\nBest,\nRiley\n\n-- \nTitle and phone\n");
+  assert.doesNotMatch(content, /Title and phone/);
+  assert.equal(inferEmailIdentity([{ kind: "sent", content }], "self").signature, "Best,\nRiley");
+});
+
+test("placeholder checks preserve code examples while still checking surrounding prose", () => {
+  for (const code of ["`const [name] = args`", "``const [name] = `args` ``", "```js\nconst [name] = args;\n```", "~~~js\nconst [name] = args;\n~~~", "const [name] = args;"]) {
+    assert.equal(hasDraftPlaceholder(code), false, code);
+    assert.equal(hasDraftPlaceholder(code + "\n\nContact [Your Name]."), true, code);
+  }
+  assert.equal(hasDraftPlaceholder("Use the [Company](https://example.test) link and [1] citation."), false);
+  assert.equal(hasDraftPlaceholder("Contact {{insert_name}}."), true);
+});
+
+test("email fences and inline formatting cannot conceal unfilled fields", () => {
+  for (const text of ["```text\nContact [Your Name].\n```", "```\nContact [Your Name].\n```", "`[Company]`", "~~~js\nContact [Your Name].\n~~~"]) {
+    assert.equal(hasDraftPlaceholder(text, false), true, text);
+  }
+  assert.equal(hasDraftPlaceholder("```text\nContact [Your Name].\n```", true), true);
+  assert.equal(hasDraftPlaceholder("`const [name] = args`", false), false);
+});

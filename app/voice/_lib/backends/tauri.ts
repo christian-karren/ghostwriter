@@ -1,9 +1,9 @@
 "use client";
 
 import { invoke } from "@tauri-apps/api/core";
+import { resolveCorrectionsDigest } from "../correctionMemory.mjs";
 
 import type {
-  ArchiveGenerationInput,
   Correction,
   CorrectionsLog,
   GenerationFull,
@@ -37,6 +37,9 @@ export async function readSample(id: string): Promise<Sample> {
 export async function addSample(opts: {
   name: string;
   kind: SampleKind;
+  voiceId?: SampleMeta["voiceId"];
+  format?: SampleMeta["format"];
+  sourceDate?: number;
   bytes: Uint8Array;
   mimeType?: string | null;
   extractedText?: string | null;
@@ -45,6 +48,9 @@ export async function addSample(opts: {
     input: {
       name: opts.name,
       kind: opts.kind,
+      voiceId: opts.voiceId,
+      format: opts.format,
+      sourceDate: opts.sourceDate,
       bytes: Array.from(opts.bytes),
       mimeType: opts.mimeType ?? null,
       extractedText: opts.extractedText ?? null,
@@ -54,13 +60,14 @@ export async function addSample(opts: {
 
 export async function updateSample(
   id: string,
-  patch: { name?: string; text?: string },
+  patch: { name?: string; text?: string; format?: SampleMeta["format"] },
 ): Promise<SampleMeta> {
   return invoke<SampleMeta>("update_sample", {
     id,
     input: {
       name: patch.name ?? null,
       text: patch.text ?? null,
+      format: patch.format,
     },
   });
 }
@@ -76,7 +83,10 @@ export async function loadSettings(): Promise<Settings> {
   return {
     ...DEFAULT_SETTINGS,
     temperature:
-      typeof base.temperature === "number"
+      typeof base.temperature === "number" &&
+      Number.isFinite(base.temperature) &&
+      base.temperature >= 0 &&
+      base.temperature <= 1
         ? base.temperature
         : DEFAULT_SETTINGS.temperature,
     onboardingComplete: base.onboardingComplete ?? false,
@@ -98,6 +108,7 @@ type ProfileMetaRaw = {
   model: string | null;
   generatedAt: number | null;
   sourceSampleIds: string[];
+  sourceSampleFingerprint?: string | null;
   lastMachineHash: string | null;
 };
 
@@ -114,6 +125,7 @@ export async function loadProfile(): Promise<VoiceProfile | null> {
   return {
     profile: res.markdown,
     sampleIds: res.meta.sourceSampleIds ?? [],
+    sampleFingerprint: res.meta.sourceSampleFingerprint ?? undefined,
     generatedAt: res.meta.generatedAt ?? 0,
     model: res.meta.model ?? "",
     userEdited: res.userEdited,
@@ -131,14 +143,11 @@ export async function saveProfile(
         model: p.model || null,
         generatedAt: p.generatedAt || null,
         sourceSampleIds: p.sampleIds,
+        sourceSampleFingerprint: p.sampleFingerprint,
       },
       force,
     },
   });
-}
-
-export async function clearProfile(): Promise<void> {
-  await invoke("clear_profile");
 }
 
 /* corrections */
@@ -161,7 +170,11 @@ export async function loadCorrections(): Promise<CorrectionsLog> {
   ]);
   return {
     corrections: list,
-    digest: digest.exists ? digest.markdown : "",
+    digest: digest.exists ? resolveCorrectionsDigest(list, {
+      markdown: digest.markdown,
+      sourceCorrectionIds: digest.meta.sourceCorrectionIds,
+      userEdited: digest.userEdited,
+    }) : "",
     digestUpdatedAt: digest.meta.generatedAt ?? 0,
     digestUserEdited: digest.userEdited,
   };
@@ -179,12 +192,14 @@ export async function saveCorrectionsDigest(opts: {
   markdown: string;
   sourceCorrectionIds: string[];
   force?: boolean;
+  machine?: boolean;
 }): Promise<void> {
   await invoke("write_corrections_digest", {
     input: {
       markdown: opts.markdown,
       meta: { sourceCorrectionIds: opts.sourceCorrectionIds },
       force: opts.force ?? false,
+      userEdited: !!opts.force && !opts.machine,
     },
   });
 }
@@ -196,28 +211,11 @@ export async function clearCorrections(): Promise<void> {
     markdown: "",
     sourceCorrectionIds: [],
     force: true,
+    machine: true,
   });
 }
 
 /* history */
-
-export async function archiveGeneration(
-  input: ArchiveGenerationInput,
-): Promise<string> {
-  return invoke<string>("archive_generation", {
-    input: {
-      request: input.request,
-      source: input.source ?? null,
-      systemPrompt: input.systemPrompt,
-      draftV1: input.draftV1,
-      violationsV1: input.violationsV1,
-      draftV2: input.draftV2 ?? null,
-      violationsV2: input.violationsV2 ?? null,
-      finalText: input.finalText,
-      meta: input.meta,
-    },
-  });
-}
 
 export async function listGenerations(): Promise<GenerationSummary[]> {
   return invoke<GenerationSummary[]>("list_generations");
@@ -225,10 +223,6 @@ export async function listGenerations(): Promise<GenerationSummary[]> {
 
 export async function readGeneration(id: string): Promise<GenerationFull> {
   return invoke<GenerationFull>("read_generation", { id });
-}
-
-export async function deleteGeneration(id: string): Promise<void> {
-  await invoke("delete_generation", { id });
 }
 
 /* misc */

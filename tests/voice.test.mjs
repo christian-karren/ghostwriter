@@ -1,7 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { arrangeReplies, fooled, foolRate } from "../app/voice/_lib/blind.mjs";
 import { isMbox, parseSentMail, senderAddresses, stripSentBody } from "../app/voice/_lib/sentMail.mjs";
 import { flaggedPhrases } from "../app/voice/_lib/slop.mjs";
 import { draftReply, profileRequest, replySystemPrompt } from "../app/voice/_lib/voicePipeline.mjs";
@@ -111,14 +110,6 @@ test("reply pipeline uses sent exemplars and makes one targeted rewrite", async 
   assert.deepEqual(calls.map(({ operation }) => operation), ["draft", "rewrite"]);
   assert.match(calls[1].userPrompt, /I wanted to reach out/);
   assert.deepEqual(result, { text: clean, flagged: ["I wanted to reach out"] });
-});
-
-test("blind comparisons can put the real answer on either side and record uncertainty as fooled", () => {
-  assert.deepEqual(arrangeReplies("mine", "draft", false), { A: "draft", B: "mine", real: "B" });
-  assert.equal(arrangeReplies("mine", "draft", true).A, "mine");
-  const results = [{ choice: "A", real: "A" }, { choice: "A", real: "B" }, { choice: "unsure", real: "B" }];
-  assert.deepEqual(results.map(fooled), [false, true, true]);
-  assert.equal(foolRate(results), 67);
 });
 
 test("rewrite quota failure preserves the initial draft and its flags", async () => {

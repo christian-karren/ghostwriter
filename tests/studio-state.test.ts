@@ -1,0 +1,145 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { acceptSuggestion, discardSuggestion, emptyStudio, exportName, finishDraft, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+
+test("deleting a draft frees its stored text and jobs without losing another draft", () => {
+  let state = emptyStudio();
+  const old = state.drafts[0];
+  old.baseline = "Generated text";
+  old.canvas = "My final edited writing";
+  state = finishDraft(state, old.id, () => true);
+  const keep = { ...newDraft(), canvas: "The unsaved text I need to keep" };
+  state.drafts.push(keep);
+  const after = removeDraft(state, old.id);
+  assert.equal(after.activeId, keep.id);
+  assert.deepEqual(after.drafts, [keep]);
+  assert.deepEqual(after.jobs, []);
+  assert.deepEqual(parseStudio(JSON.stringify(after)), after);
+});
+
+test("deleting the last draft leaves a valid empty studio", () => {
+  const state = emptyStudio();
+  const after = removeDraft(state, state.activeId);
+  assert.equal(after.drafts.length, 1);
+  assert.notEqual(after.activeId, state.activeId);
+  assert.equal(after.drafts[0].canvas, "");
+  assert.deepEqual(parseStudio(JSON.stringify(after)), after);
+});
+
+test("starters keep typed context and select matching voice evidence format", () => {
+  const draft = emptyStudio().drafts[0];
+  const notes = "  Launch tomorrow.\nPlease mention the new search.\n";
+  const post = withStarter({ ...draft, composer: notes }, "tweet", "Make a short post");
+  assert.equal(post.composer, `Make a short post:\n\n${notes}`);
+  assert.equal(post.format, "tweet");
+  const blog = withStarter(draft, "blog", "Find the story");
+  assert.equal(blog.composer, "Find the story:\n\n");
+  assert.equal(blog.format, "blog");
+});
+
+test("switching starters replaces the previous instruction but keeps notes", () => {
+  const draft = { ...emptyStudio().drafts[0], composer: "Launch tomorrow.\nNo jargon, please." };
+  const [email, post] = STUDIO_STARTERS;
+  const first = withStarter(draft, email.format, email.instruction);
+  const second = withStarter(first, post.format, post.instruction);
+  assert.equal(second.composer, `${post.instruction}:\n\n${draft.composer}`);
+  assert.equal(second.format, "tweet");
+  assert.equal(withStarter(second, post.format, post.instruction).composer, second.composer);
+});
+
+test("author drafts stay source-led instead of learning personal edits", () => {
+  const state = emptyStudio();
+  Object.assign(state.drafts[0], { voiceId: "author:ben-thompson", baseline: "Generated draft.", canvas: "My own rewritten opinion." });
+  const done = finishDraft(state, state.activeId, () => true, true);
+  assert.equal(done.drafts[0].done, true);
+  assert.deepEqual(done.jobs, []);
+});
+
+test("selection revision preserves all text outside the exact selected span", () => {
+  const base = "My opening. This part is wordy. My closing.";
+  const start = base.indexOf("This");
+  const end = base.indexOf(" My closing");
+  assert.equal(suggestionText({ base, text: "Tighter.", instruction: "tighten", selection: { start, end } }), "My opening. Tighter. My closing.");
+});
+
+test("agent suggestions cannot overwrite edits made while the request was running", () => {
+  const state = emptyStudio();
+  const draft = { ...state.drafts[0], canvas: "My newest manual edit", baseline: "First AI draft",
+    suggestion: { base: "Earlier text", text: "Agent revision", instruction: "revise" } };
+  assert.throws(() => acceptSuggestion(draft), /draft changed/);
+  assert.equal(draft.canvas, "My newest manual edit");
+});
+
+test("keeping the draft drops only the rejected exchange from future history", () => {
+  const accepted = [
+    { role: "user" as const, content: "Write an email" },
+    { role: "assistant" as const, content: "Original draft" },
+  ];
+  const draft = { ...newDraft(), canvas: "My manual edits", baseline: "Original draft",
+    turns: [...accepted, { role: "user" as const, content: "Make it scary" }, { role: "assistant" as const, content: "Scary draft" }],
+    suggestion: { base: "Original draft", text: "Scary draft", instruction: "Make it scary" } };
+  const kept = discardSuggestion(draft);
+  assert.deepEqual(kept.turns, accepted);
+  assert.equal(kept.canvas, draft.canvas);
+  assert.equal(kept.baseline, draft.baseline);
+  assert.equal(kept.suggestion, undefined);
+  assert.deepEqual(acceptSuggestion({ ...draft, canvas: draft.suggestion.base }).turns, draft.turns);
+});
+
+test("selection revisions retain word and paragraph boundaries from the selected text", () => {
+  assert.equal(suggestionText({ base: "One. Wordy. Next.", text: "Tight.", instruction: "tighten", selection: { start: 5, end: 12 } }), "One. Tight. Next.");
+  assert.equal(suggestionText({ base: "One.\n\nWordy.\n\nNext.", text: "Tight.", instruction: "tighten", selection: { start: 5, end: 14 } }), "One.\n\nTight.\n\nNext.");
+});
+
+test("finish learns manual edits made before and after an agent revision, not the agent's own rewrite", () => {
+  let state = emptyStudio();
+  const draft = { ...state.drafts[0], canvas: "My first edit", baseline: "The first AI draft",
+    suggestion: { base: "My first edit", text: "The second AI draft", instruction: "revise" } };
+  const revised = acceptSuggestion(draft);
+  state = { ...state, drafts: [{ ...revised, canvas: "My final edit" }] };
+  const pairs: [string, string][] = [];
+  const finished = finishDraft(state, draft.id, (a, b) => { pairs.push([a, b]); return a !== b; }, true);
+  assert.deepEqual(pairs, [["The first AI draft", "My first edit"], ["The second AI draft", "My final edit"]]);
+  assert.equal(finished.jobs.length, 2);
+  assert.equal(finished.drafts[0].done, true);
+});
+
+test("Copy, Export and Done deduplicate learning across repeated clicks and restarts", () => {
+  const state = emptyStudio();
+  state.drafts[0].baseline = "AI's text";
+  state.drafts[0].canvas = "My more personal version";
+  const once = finishDraft(state, state.activeId, () => true);
+  const recovered = parseStudio(JSON.stringify(once));
+  const twice = finishDraft(recovered, state.activeId, () => true, true);
+  assert.equal(twice.jobs.length, 1);
+  assert.equal(twice.jobs[0].id, once.jobs[0].id);
+});
+
+test("minor/no-op edits never enqueue paid learning", () => {
+  const state = emptyStudio();
+  const finished = finishDraft(state, state.activeId, () => false);
+  assert.equal(finished.jobs.length, 0);
+});
+
+test("studio recovers drafts, pending suggestions, context and jobs without losing text", () => {
+  const state = emptyStudio();
+  state.drafts[0].canvas = "A draft with 日本語 and 🦋";
+  state.drafts[0].composer = "Make the ending warmer";
+  state.drafts[0].context = [{ id: "note", name: "Notes", text: "Meeting is tomorrow" }];
+  const restored = parseStudio(JSON.stringify(state));
+  assert.deepEqual(restored, state);
+  assert.throws(() => parseStudio('{"version":9}'), /kept intact/);
+  assert.throws(() => parseStudio('{"version":1,"drafts":[]}'), /kept intact/);
+  assert.throws(() => parseStudio("null"), /kept intact/);
+  assert.throws(() => parseStudio("{bad json"), /kept intact/);
+  assert.throws(() => parseStudio('{"version":1,"drafts":[null],"jobs":[]}'), /kept intact/);
+  const badSelection = emptyStudio();
+  badSelection.drafts[0].suggestion = { base: "short", text: "edit", instruction: "tighten", selection: { start: 0, end: 99 } };
+  assert.throws(() => parseStudio(JSON.stringify(badSelection)), /kept intact/);
+});
+
+test("export names are safe, readable and don't contain path separators", () => {
+  assert.equal(exportName("../../A note: for tomorrow?"), "A-note-for-tomorrow.md");
+  assert.equal(exportName(""), "ghostwriter-draft.md");
+  assert.equal(exportName("日本語の文章"), "日本語の文章.md");
+});

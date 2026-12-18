@@ -2,7 +2,8 @@
 
 import * as tauriBackend from "./backends/tauri";
 import * as webBackend from "./backends/web";
-import type { Sample, SampleMeta } from "./types";
+import { profileName } from "./profileLibrary.mjs";
+import type { Sample, SampleMeta, VoiceId, WritingFormat } from "./types";
 
 export function isTauriEnv(): boolean {
   return (
@@ -31,6 +32,22 @@ export const addSample = backend.addSample;
 export const updateSample = backend.updateSample;
 export const deleteSample = backend.deleteSample;
 
+export async function listVoices(): Promise<{ id: VoiceId; name: string; formats: WritingFormat[] }[]> {
+  const voices = new Map<VoiceId, Set<WritingFormat>>([["self", new Set()]]);
+  for (const sample of await loadSamples()) {
+    const id = sample.voiceId ?? "self";
+    const formats = voices.get(id) ?? new Set<WritingFormat>();
+    const format = sample.format ?? (sample.kind === "sent" ? "email" : undefined);
+    if (format) formats.add(format);
+    voices.set(id, formats);
+  }
+  return [...voices].map(([id, formats]) => ({
+    id,
+    name: profileName(id),
+    formats: [...formats],
+  }));
+}
+
 /* settings */
 
 export const loadSettings = backend.loadSettings;
@@ -40,7 +57,6 @@ export const saveSettings = backend.saveSettings;
 
 export const loadProfile = backend.loadProfile;
 export const saveProfile = backend.saveProfile;
-export const clearProfile = backend.clearProfile;
 
 /* corrections */
 
@@ -52,10 +68,8 @@ export const clearCorrections = backend.clearCorrections;
 
 /* history */
 
-export const archiveGeneration = backend.archiveGeneration;
 export const listGenerations = backend.listGenerations;
 export const readGeneration = backend.readGeneration;
-export const deleteGeneration = backend.deleteGeneration;
 
 /* misc */
 

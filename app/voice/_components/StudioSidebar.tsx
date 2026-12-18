@@ -1,0 +1,84 @@
+"use client";
+
+import Link from "next/link";
+import { usePathname, useRouter, useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { useMobileNav } from "./MobileNav";
+import { useStudio } from "./StudioProvider";
+import { useData } from "../_lib/DataProvider";
+import { listVoices, readGeneration } from "../_lib/storage";
+import { newDraft } from "../_lib/studioState";
+import { detectFormat } from "../_lib/sampleImport.mjs";
+
+export function StudioSidebar() {
+  const studio = useStudio();
+  const { generations, samples } = useData();
+  const { historyOpen, closeHistory } = useMobileNav();
+  const [search, setSearch] = useState("");
+  const [error, setError] = useState("");
+  const router = useRouter();
+  const pathname = usePathname();
+  const params = useSearchParams();
+  const writing = pathname?.startsWith("/voice/generate");
+  const profiles = pathname?.startsWith("/voice/profiles");
+  const [voices, setVoices] = useState([{ id: "self", name: "My voice" }]);
+  useEffect(() => { setSearch(""); }, [profiles]);
+  useEffect(() => {
+    let current = true;
+    listVoices().then((next) => { if (current) setVoices(next); })
+      .catch(() => { if (current) setError("Could not load profiles."); });
+    return () => { current = false; };
+  }, [samples]);
+
+  function openDraft(id: string) {
+    studio.select(id); closeHistory(); router.push("/voice/generate");
+  }
+
+  async function restore(id: string) {
+    try {
+      const old = await readGeneration(id);
+      studio.change((s) => {
+        const existing = s.drafts.find((d) => d.id === `archive-${id}`);
+        if (existing) return { ...s, activeId: existing.id };
+        const draft = { ...newDraft(detectFormat(old.finalText)), id: `archive-${id}`, title: old.request.slice(0, 65),
+          canvas: old.finalText, baseline: old.finalText, turns: [{ role: "user" as const, content: old.request }],
+          context: old.source ? [{ id: "archive", name: "Original context", text: old.source }] : [] };
+        return { ...s, activeId: draft.id, drafts: [draft, ...s.drafts] };
+      });
+      closeHistory(); router.push("/voice/generate");
+    } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
+  }
+
+  return <>
+    {historyOpen && <button className="studio-sidebar-scrim" aria-label="Close sidebar" onClick={closeHistory} />}
+    <aside className={`studio-sidebar ${historyOpen ? "is-open" : ""}`} aria-label={profiles ? "Voice profiles" : "Writing library"}>
+      {profiles ? <Link className="studio-new" href="/voice/profiles?new=1" onClick={closeHistory}><span aria-hidden>＋</span> New profile</Link> :
+        <button className="studio-new" disabled={!studio.state} onClick={() => { studio.create(); closeHistory(); router.push("/voice/generate"); }}><span aria-hidden>＋</span> New draft</button>}
+      <label className="sr-only" htmlFor="draft-search">{profiles ? "Search profiles" : "Search drafts"}</label>
+      <input id="draft-search" className="studio-search" placeholder={profiles ? "Search profiles" : "Search drafts"} value={search} onChange={(e) => setSearch(e.target.value)} />
+      <div className="studio-sidebar-list">
+        {profiles ? <>
+          {voices.filter((v) => v.name.toLowerCase().includes(search.toLowerCase())).map((v) => <Link key={v.id} href={`/voice/profiles?voice=${encodeURIComponent(v.id)}`} onClick={closeHistory}
+            className={`studio-profile-link ${params.get("voice") === v.id ? "is-active" : ""}`} aria-current={params.get("voice") === v.id ? "page" : undefined}>
+            <span className={`studio-profile-mark ${v.id === "self" ? "" : "is-author"}`}>{v.id === "self" ? "MY" : v.name.split(/\s+/).map((part) => Array.from(part)[0]).slice(0, 2).join("").toUpperCase()}</span>
+            <span><strong>{v.name}</strong><small>{samples.filter((s) => (s.voiceId ?? "self") === v.id).length} documents</small></span>
+          </Link>)}
+        </> : <><p className="studio-overline">Drafts</p>
+        {studio.state?.drafts.filter((d) => d.title.toLowerCase().includes(search.toLowerCase())).map((d) =>
+          <div key={d.id} className="studio-draft-row"><button onClick={() => openDraft(d.id)} aria-current={writing && d.id === studio.active?.id ? "page" : undefined}
+            className={`studio-draft-link ${writing && d.id === studio.active?.id ? "is-active" : ""}`}>
+            <span className="studio-draft-title">{d.title}</span>
+            <span className="studio-draft-meta">{d.format === "tweet" ? "Post / thread" : d.format === "blog" ? "Blog post" : "Email"}{d.done ? " · Done" : " · Draft"}</span>
+          </button><button className="studio-draft-delete" aria-label={`Delete ${d.title}`} title="Delete draft" onClick={() => {
+            if (window.confirm(`Delete “${d.title}” from this device? Copy or export anything you want to keep first. Learned voice guidance stays in memory.`)) studio.remove(d.id);
+          }}>×</button></div>)}
+        {generations.length > 0 && <details className="studio-archive"><summary>Earlier drafts <span>{generations.length}</span></summary>
+          {generations.filter((g) => g.request.toLowerCase().includes(search.toLowerCase())).map((g) =>
+            <button key={g.id} className="studio-draft-link" onClick={() => void restore(g.id)}>{g.request.slice(0, 65)}</button>)}
+        </details>}</>}
+        {error && <p role="alert" className="studio-error">{error}</p>}
+      </div>
+      <div className="studio-sidebar-bottom studio-mobile-settings"><Link href="/voice/settings" onClick={closeHistory}>Settings</Link></div>
+    </aside>
+  </>;
+}

@@ -24,7 +24,6 @@ import {
 import type {
   CorrectionsLog,
   GenerationSummary,
-  LastDraft,
   SampleMeta,
   Settings,
   VoiceProfile,
@@ -35,18 +34,10 @@ type DataContextValue = {
   settings: Settings;
   profile: VoiceProfile | null;
   corrections: CorrectionsLog;
-  profileSyncing: boolean;
-  profileSyncError: string | null;
   generations: GenerationSummary[];
-  lastDraft: LastDraft | null;
-  setLastDraft: (draft: LastDraft | null) => void;
   refreshSamples: () => Promise<void>;
   refreshSettings: () => Promise<void>;
-  refreshProfile: () => Promise<void>;
   refreshCorrections: () => Promise<void>;
-  refreshGenerations: () => Promise<void>;
-  refreshAll: () => Promise<void>;
-  regenerateProfile: () => Promise<void>;
 };
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -64,9 +55,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [profile, setProfile] = useState<VoiceProfile | null>(null);
   const [corrections, setCorrections] = useState<CorrectionsLog | null>(null);
   const [generations, setGenerations] = useState<GenerationSummary[]>([]);
-  const [lastDraft, setLastDraft] = useState<LastDraft | null>(null);
-  const [profileSyncing, setProfileSyncing] = useState(false);
-  const [profileSyncError, setProfileSyncError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ state: "loading" });
   const inFlightRef = useRef(false);
 
@@ -81,9 +69,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
   }, []);
   const refreshCorrections = useCallback(async () => {
     setCorrections(await loadCorrections());
-  }, []);
-  const refreshGenerations = useCallback(async () => {
-    setGenerations(await listGenerations());
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -125,7 +110,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   // Debounced so rapid sample uploads only trigger one extraction.
   useEffect(() => {
     if (!settings?.onboardingComplete) return;
-    if (samples.length === 0) return;
+    if (!samples.some((s) => (s.voiceId ?? "self") === "self")) return;
     if (profile && !isProfileStale(profile, samples)) return;
     if (profile?.userEdited) return;
 
@@ -133,8 +118,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     const timer = window.setTimeout(async () => {
       if (cancelled || inFlightRef.current) return;
       inFlightRef.current = true;
-      setProfileSyncing(true);
-      setProfileSyncError(null);
       try {
         const fullSamples = await hydrateSamples(samples);
         if (cancelled) return;
@@ -146,12 +129,9 @@ export function DataProvider({ children }: { children: ReactNode }) {
         await refreshProfile();
       } catch (err) {
         if (cancelled) return;
-        const message = err instanceof Error ? err.message : String(err);
-        setProfileSyncError(message);
         console.error("Auto-extract profile failed:", err);
       } finally {
         inFlightRef.current = false;
-        if (!cancelled) setProfileSyncing(false);
       }
     }, AUTO_EXTRACT_DEBOUNCE_MS);
 
@@ -161,31 +141,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     };
   }, [samples, settings?.onboardingComplete, profile, refreshProfile]);
 
-  const regenerateProfile = useCallback(async () => {
-    if (samples.length === 0) {
-      throw new Error("No samples to analyze. Add at least one writing sample first.");
-    }
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setProfileSyncing(true);
-    setProfileSyncError(null);
-    try {
-      const fullSamples = await hydrateSamples(samples);
-      const next = await extractVoiceProfile({
-        samples: fullSamples,
-      });
-      await saveProfile(next, false);
-      await refreshProfile();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setProfileSyncError(message);
-      throw err;
-    } finally {
-      inFlightRef.current = false;
-      setProfileSyncing(false);
-    }
-  }, [samples, refreshProfile]);
-
   const value = useMemo<DataContextValue | null>(() => {
     if (settings === null || corrections === null) return null;
     return {
@@ -193,35 +148,20 @@ export function DataProvider({ children }: { children: ReactNode }) {
       settings,
       profile,
       corrections,
-      profileSyncing,
-      profileSyncError,
       generations,
-      lastDraft,
-      setLastDraft,
       refreshSamples,
       refreshSettings,
-      refreshProfile,
       refreshCorrections,
-      refreshGenerations,
-      refreshAll,
-      regenerateProfile,
     };
   }, [
     samples,
     settings,
     profile,
     corrections,
-    profileSyncing,
-    profileSyncError,
     generations,
-    lastDraft,
     refreshSamples,
     refreshSettings,
-    refreshProfile,
     refreshCorrections,
-    refreshGenerations,
-    refreshAll,
-    regenerateProfile,
   ]);
 
   if (phase.state === "error") {

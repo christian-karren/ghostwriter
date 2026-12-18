@@ -11,26 +11,28 @@ export async function extractPdfText(file: File): Promise<string> {
   const buffer = await file.arrayBuffer();
   const doc = await pdfjsLib.getDocument({ data: buffer }).promise;
 
-  const pages: string[] = [];
-  for (let i = 1; i <= doc.numPages; i++) {
-    const page = await doc.getPage(i);
-    const textContent = await page.getTextContent();
-    const pageText = (textContent.items as PdfTextItem[])
-      .map((item) => {
-        if (typeof item.str !== "string") return "";
-        return item.hasEOL ? `${item.str}\n` : `${item.str} `;
-      })
-      .join("")
-      .replace(/[ \t]+\n/g, "\n")
-      .replace(/\n{3,}/g, "\n\n")
-      .trim();
-    if (pageText) pages.push(pageText);
+  try {
+    const pages: string[] = [];
+    for (let i = 1; i <= doc.numPages; i++) {
+      const page = await doc.getPage(i);
+      const textContent = await page.getTextContent();
+      const pageText = (textContent.items as PdfTextItem[])
+        .map((item) => {
+          if (typeof item.str !== "string") return "";
+          return item.hasEOL ? `${item.str}\n` : `${item.str} `;
+        })
+        .join("")
+        .replace(/[ \t]+\n/g, "\n")
+        .replace(/\n{3,}/g, "\n\n")
+        .trim();
+      if (pageText) pages.push(pageText);
+    }
+
+    return pages.join("\n\n").trim();
+  } finally {
+    await doc.cleanup().catch(() => {});
+    await doc.destroy().catch(() => {});
   }
-
-  await doc.cleanup();
-  await doc.destroy();
-
-  return pages.join("\n\n").trim();
 }
 
 export function isPdfFile(file: File): boolean {
