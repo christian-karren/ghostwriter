@@ -175,8 +175,7 @@ export function AuroraBackground({
     gl.uniform3f(u_c2, 0.667, 0.769, 1.0); // #aac4ff sky blue — deep/pools
     gl.uniform3f(u_c3, 0.741, 0.91, 0.839); // #bde8d6 mint — mid/spread
 
-    function resize() {
-      if (!canvas) return;
+    const resize = () => {
       const dpr = Math.min(window.devicePixelRatio || 1, 1.75);
       const w = window.innerWidth;
       const h = window.innerHeight;
@@ -190,7 +189,7 @@ export function AuroraBackground({
       canvas.style.height = h + "px";
       gl.viewport(0, 0, pw, ph);
       gl.uniform2f(u_res, pw, ph);
-    }
+    };
 
     const start = performance.now();
     let running = !document.hidden;
