@@ -45,6 +45,8 @@ export default function WritingStudio() {
   const uploadInFlight = useRef(false);
 
   useEffect(() => { setSelection(null); setError(""); setFeedback(""); setFocus(false); }, [draft?.id]);
+  // New can resume the same unsent draft ID. Restore its empty composer on activation or clearing.
+  useEffect(() => { if (!draft?.canvas.trim()) setFocus(false); }, [state, draft?.canvas]);
   useEffect(() => { transcript.current?.scrollTo({ top: transcript.current.scrollHeight, behavior: "smooth" }); }, [draft?.turns.length, busyId]);
 
   async function requestDraft(instruction?: string) {
