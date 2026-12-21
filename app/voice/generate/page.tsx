@@ -10,7 +10,7 @@ import { generateText } from "../_lib/openai";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { draftVoiceOptions } from "../_lib/profileLibrary.mjs";
 import { scrubForFormat } from "../_lib/styleGuard";
-import { acceptSuggestion, discardSuggestion, exportName, STUDIO_KEY } from "../_lib/studioState";
+import { acceptSuggestion, discardSuggestion, exportName, STUDIO_KEY, submitDraft } from "../_lib/studioState";
 import type { CanvasSelection, WritingFormat } from "../_lib/types";
 import { countWords } from "../_lib/words";
 import { ComposerTools } from "../_components/ComposerTools";
@@ -55,6 +55,7 @@ export default function WritingStudio() {
     const target: CanvasSelection | undefined = selection ? { ...selection, instruction: request } : undefined;
     requestInFlight.current = true;
     setBusyId(draft.id); setError(""); setFeedback("");
+    edit(draft.id, (current) => submitDraft(current, request));
     try {
       const input = await buildDraftRequest({ voiceId: snapshot.voiceId, format: snapshot.format, request,
         context: snapshot.context.map((c) => `# ${c.name}\n\n${c.text}`).join("\n\n"),
@@ -64,7 +65,7 @@ export default function WritingStudio() {
       if (!text.trim()) throw new Error("The model returned an empty draft. Your current text is unchanged; try again.");
       edit(snapshot.id, (current) => {
         const previous = discardSuggestion(current);
-        const next = { ...previous, composer: instruction === undefined && current.composer === snapshot.composer ? "" : current.composer, title: current.title === "Untitled draft" ? request.slice(0, 65) : current.title,
+        const next = { ...previous, composer: instruction === undefined && current.composer === snapshot.composer ? "" : current.composer,
           turns: [...previous.turns, { role: "user" as const, content: request }, { role: "assistant" as const, content: text }],
           updatedAt: Date.now(), done: false };
         // First draft appears directly. Every later change is an explicit, rejectable suggestion.
@@ -140,18 +141,18 @@ export default function WritingStudio() {
   const controls = <ComposerTools key={draft.id} voiceId={draft.voiceId} format={draft.format} voices={voices}
     voiceLocked={hasDraft} formatLocked={hasDraft && !canClassifyArchive} busy={!!busyId} uploading={uploading}
     onVoice={(voiceId) => edit(draft.id, (d) => ({ ...d, voiceId }))}
-    onFormat={(format: WritingFormat) => edit(draft.id, (d) => ({ ...d, format }))} onAttach={() => upload.current?.click()} />;
+    onFormat={(format: WritingFormat) => edit(draft.id, (d) => ({ ...d, format }))} onAttach={() => upload.current?.click()}
+    onBlank={documentOpen ? undefined : () => setBlankId(draft.id)} />;
 
-  return <div className={`studio-workspace studio-restrained ${documentOpen ? "studio-has-document" : "studio-is-new"} ${focus && documentOpen ? "studio-focus" : ""}`}>
-    <header className="studio-taskbar">
-      <input aria-label="Draft title" value={draft.title} maxLength={100} onChange={(e) => edit(draft.id, (d) => ({ ...d, title: e.target.value, updatedAt: Date.now() }))} />
-      <div className="studio-finish-actions">{documentOpen ? <>
+  return <div className={`studio-workspace studio-restrained ${documentOpen ? "studio-has-document" : "studio-is-new"} ${!hasDraft ? "studio-no-actions" : ""} ${focus && documentOpen ? "studio-focus" : ""}`}>
+    {hasDraft && <header className="studio-taskbar" aria-label="Draft actions">
+      <div className="studio-finish-actions">
         <IconButton label="Copy draft" icon="copy" disabled={!hasDraft} onClick={() => void complete("copy")} />
         <IconButton label="Export draft" icon="export" disabled={!hasDraft} onClick={() => void complete("export")} />
         <IconButton label={draft.done ? "Draft finished" : "Finish draft"} icon="check" disabled={!hasDraft || draft.done} onClick={() => void complete("done")} />
         <IconButton label={focus ? "Show assistant" : "Hide assistant"} icon="chat" aria-pressed={!focus} onClick={() => setFocus(!focus)} />
-      </> : <IconButton label="Open blank document" icon="blog" onClick={() => setBlankId(draft.id)} />}</div>
-    </header>
+      </div>
+    </header>}
     {saveError && <div role="alert" className="studio-save-alert">{saveError} <button onClick={retrySave}>Retry saving</button></div>}
     <section className="studio-chat" aria-labelledby="conversation-title" onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => { e.preventDefault(); if (!busyId && !uploading) void attach(e.dataTransfer.files); }}>

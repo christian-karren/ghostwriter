@@ -7,10 +7,10 @@ import { Icon, IconButton } from "./Icon";
 
 const formats = [{ id: "email", name: "Email" }, { id: "tweet", name: "Post / thread" }, { id: "blog", name: "Blog post" }] as const;
 
-export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLocked, onVoice, onFormat, onAttach, uploading, busy }: {
+export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLocked, onVoice, onFormat, onAttach, onBlank, uploading, busy }: {
   voiceId: string; format: WritingFormat; voices: { id: string; name: string }[];
   voiceLocked: boolean; formatLocked: boolean; onVoice: (id: string) => void; onFormat: (format: WritingFormat) => void;
-  onAttach: () => void; uploading: boolean; busy: boolean;
+  onAttach: () => void; onBlank?: () => void; uploading: boolean; busy: boolean;
 }) {
   const [menu, setMenu] = useState<"voice" | "format" | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -67,5 +67,6 @@ export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLock
     </div>
     <span className="studio-tool-divider" />
     <IconButton label={uploading ? "Reading files…" : "Attach context (PDF, text or Markdown)"} icon="clip" disabled={busy || uploading} onClick={onAttach} />
+    {onBlank && <IconButton label="Open blank document" icon="blog" disabled={busy || uploading} onClick={onBlank} />}
   </div>;
 }
