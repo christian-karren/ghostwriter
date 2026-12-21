@@ -1,6 +1,27 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptSuggestion, conversationTitle, discardSuggestion, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+import { acceptSuggestion, conversationTitle, createOrResumeDraft, discardSuggestion, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+
+test("New draft recovers unsent notes and attachments without exposing placeholder rows", () => {
+  let state = emptyStudio();
+  const pending = state.drafts[0];
+  pending.composer = "Notes I haven't sent";
+  pending.context = [{ id: "note", name: "note.txt", text: "Keep this" }];
+  state = createOrResumeDraft(state);
+  assert.equal(state.activeId, pending.id);
+  assert.equal(state.drafts.length, 1);
+  const submitted = submitDraft(newDraft(), "An existing conversation");
+  const unused = newDraft();
+  state = parseStudio(JSON.stringify({ ...state, activeId: submitted.id, drafts: [submitted, unused, pending] }));
+  const recovered = createOrResumeDraft(state);
+  assert.equal(recovered.activeId, pending.id);
+  assert.deepEqual(recovered.drafts.find((draft) => draft.id === pending.id), pending);
+  assert.equal(isConversation(pending), false);
+  state = { ...recovered, drafts: [submitted] };
+  const fresh = createOrResumeDraft(state);
+  assert.notEqual(fresh.activeId, submitted.id);
+  assert.equal(fresh.drafts.length, 2);
+});
 
 test("unsubmitted notes and attachments stay saved without creating library conversations", () => {
   const state = emptyStudio();

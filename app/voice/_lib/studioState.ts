@@ -60,6 +60,15 @@ export function isConversation(draft: StudioDraft): boolean {
   return draft.submittedAt !== undefined || draft.turns.length > 0 || !!draft.canvas.trim();
 }
 
+/** New opens the saved composer before allocating another hidden draft. */
+export function createOrResumeDraft(state: StudioState): StudioState {
+  const unsent = state.drafts.filter((draft) => !isConversation(draft));
+  const pending = unsent.find((draft) => draft.composer.trim() || draft.context.length) ?? unsent[0];
+  if (pending) return { ...state, activeId: pending.id };
+  const draft = newDraft();
+  return { ...state, activeId: draft.id, drafts: [draft, ...state.drafts] };
+}
+
 export function conversationTitle(draft: StudioDraft): string {
   const title = draft.title.trim();
   if (title && title !== "Untitled draft") return title;
