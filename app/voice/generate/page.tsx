@@ -187,6 +187,7 @@ export default function WritingStudio() {
 
     {documentOpen && <section className="studio-canvas" aria-label="Editable draft canvas">
       <header className="studio-document-header">
+        {!hasDraft && <IconButton label={focus ? "Show assistant" : "Hide assistant"} icon="chat" aria-pressed={!focus} onClick={() => setFocus(!focus)} />}
         {selection && <button className="studio-focus-toggle" disabled={!!busyId} onClick={() => void requestDraft("Tighten this passage, keeping my meaning and voice.")}>Tighten selection</button>}
       </header>
       {draft.suggestion && <div className="studio-revision" aria-label="Proposed revision"><div className="studio-section-heading"><strong>{draft.suggestion.selection ? "A revision to your selection" : "A proposed revision"}</strong><span>Your text is unchanged</span></div>
