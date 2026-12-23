@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { draftVoiceOptions, profileDraftFormat, profileHref, profileIds, profileName } from "../app/voice/_lib/profileLibrary.mjs";
+import { draftVoiceOptions, profileDraftFormat, profileHref, profileIds, profileName, readinessSummary } from "../app/voice/_lib/profileLibrary.mjs";
 
 test("the profile library contains My voice and only authors with saved sources", () => {
   assert.deepEqual(profileIds([]), ["self"]);
@@ -18,6 +18,13 @@ test("profile drafts default to a format with sources and prefer email", () => {
   assert.equal(profileDraftFormat([{ format: "blog" }, { kind: "sent" }]), "email");
   assert.equal(profileDraftFormat([{ kind: "liked" }]), "email");
   assert.equal(profileDraftFormat([]), "email");
+});
+
+test("readiness counts saved sources by format without requiring a profile", () => {
+  assert.equal(readinessSummary([]), "No writing samples yet");
+  assert.equal(readinessSummary(Array(4).fill({ format: "email" })), "Ready with 4 emails");
+  assert.equal(readinessSummary([{ format: "blog" }, { kind: "sent" }, { format: "email" }]), "Ready with 2 emails, 1 blog post");
+  assert.equal(readinessSummary([{ kind: "own" }]), "Ready with 1 writing sample");
 });
 
 test("the voice selector keeps an author draft's scope after its last source is deleted", () => {

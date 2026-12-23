@@ -6,14 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
 
-import { extractVoiceProfile, isProfileStale } from "./profile";
+import { clearStaleDerivedProfile } from "./profile";
 import {
-  hydrateSamples,
   listGenerations,
   loadCorrections,
   loadProfile,
@@ -36,6 +34,7 @@ type DataContextValue = {
   corrections: CorrectionsLog;
   generations: GenerationSummary[];
   refreshSamples: () => Promise<void>;
+  refreshProfile: () => Promise<void>;
   refreshSettings: () => Promise<void>;
   refreshCorrections: () => Promise<void>;
 };
@@ -47,8 +46,6 @@ type Phase =
   | { state: "ready"; value: DataContextValue }
   | { state: "error"; message: string };
 
-const AUTO_EXTRACT_DEBOUNCE_MS = 1500;
-
 export function DataProvider({ children }: { children: ReactNode }) {
   const [samples, setSamples] = useState<SampleMeta[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
@@ -56,17 +53,19 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const [corrections, setCorrections] = useState<CorrectionsLog | null>(null);
   const [generations, setGenerations] = useState<GenerationSummary[]>([]);
   const [phase, setPhase] = useState<Phase>({ state: "loading" });
-  const inFlightRef = useRef(false);
 
-  const refreshSamples = useCallback(async () => {
-    setSamples(await loadSamples());
-  }, []);
   const refreshSettings = useCallback(async () => {
     setSettings(await loadSettings());
   }, []);
   const refreshProfile = useCallback(async () => {
     setProfile(await loadProfile());
   }, []);
+  const refreshSamples = useCallback(async () => {
+    const [nextSamples, currentProfile] = await Promise.all([loadSamples(), loadProfile()]);
+    setSamples(nextSamples);
+    if (await clearStaleDerivedProfile(currentProfile, nextSamples, saveProfile)) await refreshProfile();
+    else setProfile(currentProfile);
+  }, [refreshProfile]);
   const refreshCorrections = useCallback(async () => {
     setCorrections(await loadCorrections());
   }, []);
@@ -81,10 +80,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     ]);
     setSamples(s);
     setSettings(set);
-    setProfile(p);
+    if (await clearStaleDerivedProfile(p, s, saveProfile)) await refreshProfile();
+    else setProfile(p);
     setCorrections(c);
     setGenerations(g);
-  }, []);
+  }, [refreshProfile]);
 
   useEffect(() => {
     let cancelled = false;
@@ -105,42 +105,6 @@ export function DataProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshAll]);
 
-  // Auto-extract voice profile when samples change.
-  // Skips if: onboarding is incomplete, no samples, profile is up to date, or user hand-edited it.
-  // Debounced so rapid sample uploads only trigger one extraction.
-  useEffect(() => {
-    if (!settings?.onboardingComplete) return;
-    if (!samples.some((s) => (s.voiceId ?? "self") === "self")) return;
-    if (profile && !isProfileStale(profile, samples)) return;
-    if (profile?.userEdited) return;
-
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      if (cancelled || inFlightRef.current) return;
-      inFlightRef.current = true;
-      try {
-        const fullSamples = await hydrateSamples(samples);
-        if (cancelled) return;
-        const next = await extractVoiceProfile({
-          samples: fullSamples,
-        });
-        if (cancelled) return;
-        await saveProfile(next, false);
-        await refreshProfile();
-      } catch (err) {
-        if (cancelled) return;
-        console.error("Auto-extract profile failed:", err);
-      } finally {
-        inFlightRef.current = false;
-      }
-    }, AUTO_EXTRACT_DEBOUNCE_MS);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [samples, settings?.onboardingComplete, profile, refreshProfile]);
-
   const value = useMemo<DataContextValue | null>(() => {
     if (settings === null || corrections === null) return null;
     return {
@@ -150,6 +114,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       corrections,
       generations,
       refreshSamples,
+      refreshProfile,
       refreshSettings,
       refreshCorrections,
     };
@@ -160,6 +125,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     corrections,
     generations,
     refreshSamples,
+    refreshProfile,
     refreshSettings,
     refreshCorrections,
   ]);

@@ -29,3 +29,14 @@ export function profileDraftFormat(sources) {
   const available = new Set(sources.map(sampleFormat));
   return FORMATS.find((format) => available.has(format)) ?? "email";
 }
+
+/** @param {Parameters<typeof sampleFormat>[0][]} sources */
+export function readinessSummary(sources) {
+  if (!sources.length) return "No writing samples yet";
+  const counts = { email: 0, tweet: 0, blog: 0, unclassified: 0 };
+  for (const source of sources) counts[sampleFormat(source) ?? "unclassified"]++;
+  const labels = { email: "email", tweet: "post", blog: "blog post", unclassified: "writing sample" };
+  const groups = [...FORMATS, /** @type {const} */ ("unclassified")].filter((format) => counts[format])
+    .map((format) => `${counts[format]} ${labels[format]}${counts[format] === 1 ? "" : "s"}`);
+  return `Ready with ${groups.join(", ")}`;
+}

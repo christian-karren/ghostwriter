@@ -2,8 +2,7 @@
 
 import { generateText } from "./openai";
 import type { Sample, SampleMeta, VoiceId, VoiceProfile } from "./types";
-import { profileRequest } from "./voicePipeline.mjs";
-import { buildScopedProfile, profileFingerprint, sampleFormat } from "./scopedVoice.mjs";
+import { buildScopedProfile, isProfileStale, profileFingerprint } from "./scopedVoice.mjs";
 export { isProfileStale } from "./scopedVoice.mjs";
 
 const pending = new Map<VoiceId, Promise<ScopedProfile>>();
@@ -11,6 +10,27 @@ const memoryCache = new Map<VoiceId, ProfileCache>();
 type ScopedProfile = Awaited<ReturnType<typeof buildScopedProfile>>;
 type CompletedCache = { fingerprint: string; profile: ScopedProfile };
 type ProfileCache = CompletedCache & { complete?: boolean; previous?: CompletedCache };
+const cacheKey = (voiceId: VoiceId) => `gw.voice-profile.v2:${voiceId}`;
+
+export function invalidateScopedProfile(voiceId: VoiceId) {
+  pending.delete(voiceId);
+  memoryCache.delete(voiceId);
+  try {
+    localStorage.removeItem(cacheKey(voiceId));
+  } catch {}
+}
+
+export async function clearStaleDerivedProfile(
+  profile: VoiceProfile | null,
+  samples: SampleMeta[],
+  save: (profile: VoiceProfile, force: boolean) => Promise<void>,
+) {
+  if (!profile || profile.userEdited ||
+    (samples.some((sample) => (sample.voiceId ?? "self") === "self") && !isProfileStale(profile, samples))) return false;
+  await save({ profile: "", sampleIds: [], generatedAt: 0, model: "", sampleFingerprint: "" }, false);
+  invalidateScopedProfile("self");
+  return true;
+}
 
 export function readScopedProfile(voiceId: VoiceId, samples: SampleMeta[]): ScopedProfile | undefined {
   const latest = readCache(voiceId);
@@ -23,7 +43,7 @@ function readCache(voiceId: VoiceId): ProfileCache | undefined {
   const fallback = memoryCache.get(voiceId);
   if (fallback) return fallback;
   try {
-    return JSON.parse(localStorage.getItem(`gw.voice-profile.v2:${voiceId}`) ?? "null") ?? undefined;
+    return JSON.parse(localStorage.getItem(cacheKey(voiceId)) ?? "null") ?? undefined;
   } catch {
     return undefined;
   }
@@ -31,7 +51,7 @@ function readCache(voiceId: VoiceId): ProfileCache | undefined {
 
 function writeCache(voiceId: VoiceId, value: ProfileCache) {
   try {
-    localStorage.setItem(`gw.voice-profile.v2:${voiceId}`, JSON.stringify(value));
+    localStorage.setItem(cacheKey(voiceId), JSON.stringify(value));
     memoryCache.delete(voiceId);
   } catch {
     memoryCache.set(voiceId, value);
@@ -47,22 +67,30 @@ export async function refreshScopedProfile(voiceId: VoiceId, samples: Sample[]):
     return refreshScopedProfile(voiceId, samples);
   }
 
-  const run = (async () => {
+  const run: Promise<ScopedProfile> = Promise.resolve().then(async () => {
     const fingerprint = profileFingerprint(samples);
     const saved = readCache(voiceId);
     const completed = saved?.complete === false ? saved.previous : saved;
     const previous = completed && { fingerprint: completed.fingerprint, profile: completed.profile };
-    const profile = await buildScopedProfile(samples, generateText, saved?.profile, (partial) => {
+    const checkCurrent = () => {
+      if (pending.get(voiceId) !== run) throw new Error("Writing sources changed. Analyze sources again.");
+    };
+    const profile = await buildScopedProfile(samples, (request) => {
+      checkCurrent();
+      return generateText(request);
+    }, saved?.profile, (partial) => {
+      checkCurrent();
       writeCache(voiceId, { fingerprint, profile: partial, complete: false, previous });
     });
+    checkCurrent();
     writeCache(voiceId, { fingerprint, profile });
     return profile;
-  })();
+  });
   pending.set(voiceId, run);
   try {
     return await run;
   } finally {
-    pending.delete(voiceId);
+    if (pending.get(voiceId) === run) pending.delete(voiceId);
   }
 }
 
@@ -75,29 +103,12 @@ export async function extractVoiceProfile(opts: {
     throw new Error("No samples to analyze. Add at least one writing sample first.");
   }
 
-  if (samples.some(sampleFormat)) {
-    const result = await refreshScopedProfile("self", samples);
-    return {
-      profile: result.core,
-      sampleIds: samples.map((s) => s.id),
-      generatedAt: Date.now(),
-      model: "gpt-4.1-mini",
-      sampleFingerprint: profileFingerprint(samples),
-    };
-  }
-  const result = await generateText(profileRequest(samples));
-
-  if (result.finishReason === "MAX_TOKENS" || result.finishReason === "LENGTH") {
-    console.warn(
-      `Voice profile may be truncated (finishReason: ${result.finishReason}).`,
-    );
-  }
-
+  const result = await refreshScopedProfile("self", samples);
   return {
-    profile: result.text.trim(),
+    profile: result.core,
     sampleIds: samples.map((s) => s.id),
     generatedAt: Date.now(),
-    model: result.model,
+    model: "gpt-4.1-mini",
     sampleFingerprint: profileFingerprint(samples),
   };
 }

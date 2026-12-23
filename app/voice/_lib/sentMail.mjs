@@ -2,8 +2,10 @@ import PostalMime from "postal-mime";
 
 const QUOTE_BLOCK = /^(?:\s*-{2,}\s*(?:Original Message|Forwarded (?:message|by))\b|\s*Begin forwarded message:\s*$)/i;
 const ATTRIBUTION = /^\s*On\s.+\bwrote:\s*$/i;
-const ATTRIBUTION_DETAIL = /<[^<>\s@]+@[^<>\s@]+>|\b(?:19|20)\d{2}\b|\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}[/-]\d{1,2}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}\b/i;
-const SIGNATURE = /^(?:--(?:\s|$)|Sent from my\b|Get Outlook for\b|This (?:e-?mail|message) (?:and any attachments|is confidential)\b)/i;
+const ATTRIBUTION_DETAIL = /[^<>\s@]+@[^<>\s@]+|^\s*On\s+(?:Mon(?:day)?|Tue(?:sday)?|Wed(?:nesday)?|Thu(?:rsday)?|Fri(?:day)?|Sat(?:urday)?|Sun(?:day)?)\b|\b(?:19|20)\d{2}\b|\b\d{1,2}[:.]\d{2}\b|\b\d{1,2}[/-]\d{1,2}\b|\b(?:Jan(?:uary)?|Feb(?:ruary)?|Mar(?:ch)?|Apr(?:il)?|May|Jun(?:e)?|Jul(?:y)?|Aug(?:ust)?|Sep(?:t(?:ember)?)?|Oct(?:ober)?|Nov(?:ember)?|Dec(?:ember)?)\.?\s+\d{1,2}\b/i;
+const SIGNATURE = /^(?:--(?:\s|$)|Sent from (?:my|Outlook for (?:iOS|Android)|Proton Mail|Mail for Windows)\b|Get Outlook for\b|This (?:e-?mail|message) (?:and any attachments|is confidential)\b)/i;
+const HTML_QUOTE = /\b(?:gmail_quote|yahoo_quoted|protonmail_quote)\b/i;
+const HTML_THREAD_END = /\b(?:gmail_signature|divRplyFwdMsg|appendonsend)\b/i;
 const MBOX_SEPARATOR = /^From (?:\S+@\S+|MAILER-DAEMON|-) (?:(?:Mon|Tue|Wed|Thu|Fri|Sat|Sun)\s+[A-Z][a-z]{2}\s+\d{1,2}\s+\d{2}:\d{2}:\d{2}[^\r\n]*|\d{4}-\d{2}-\d{2}[^\r\n]*)\r?$/gim;
 
 /** @param {string} line */
@@ -35,9 +37,9 @@ export function stripSentBody(body, fromMbox = false) {
       lines.slice(i + 1, i + 6).filter((next) => /^\s*(?:Sent|Date|To|Subject):/i.test(next)).length >= 2;
     if (QUOTE_BLOCK.test(line) || outlookQuote || SIGNATURE.test(line.trim())) break;
     if (/^\s*>/.test(line) && !(fromMbox && /^>+From /.test(line))) continue;
-    const attributionLines = /^\s*On\s/i.test(line) && (/\bwrote:\s*$/i.test(line) ? [1] : [2]).find((length) => {
+    const attributionLines = /^\s*On\s/i.test(line) && (/\bwrote:\s*$/i.test(line) ? [1] : [2, 3]).find((length) => {
       const parts = lines.slice(i, i + length);
-      if (parts.length !== length || parts.some((part) => /^\s*>/.test(part))) return false;
+      if (parts.length !== length || parts.some((part) => !part.trim() || /^\s*>/.test(part))) return false;
       const attribution = parts.join(" ");
       return isReplyAttribution(attribution);
     });
@@ -54,9 +56,31 @@ export function stripSentBody(body, fromMbox = false) {
 
 /** @param {string} html */
 function htmlText(html) {
-  return html
-    .replace(/<(?:blockquote|div\b[^>]*(?:gmail_quote|gmail_signature|divRplyFwdMsg))\b[\s\S]*/i, "")
-    .replace(/<(script|style)\b[^>]*>[\s\S]*?<\/\1>/gi, "")
+  const chunks = [];
+  let depth = 0;
+  let quotedTag = "";
+  for (const match of html.replace(/<!--[^]*?-->|<(script|style)\b[^>]*>[^]*?<\/\1>/gi, "").matchAll(/<\/?([a-z][\w:-]*)\b(?:[^>"']|"[^"]*"|'[^']*')*>|[^<]+|</gi)) {
+    const [token, name] = match;
+    const tag = name?.toLowerCase();
+    if (depth) {
+      if (tag === quotedTag) {
+        if (token.startsWith("</")) depth--;
+        else if (!token.endsWith("/>")) depth++;
+      }
+      continue;
+    }
+    if (tag && HTML_THREAD_END.test(token)) break;
+    if (tag && (tag === "blockquote" || HTML_QUOTE.test(token)) && !token.startsWith("</")) {
+      if (!token.endsWith("/>")) {
+        depth = 1;
+        quotedTag = tag;
+      }
+      chunks.push("\n");
+      continue;
+    }
+    chunks.push(token);
+  }
+  return chunks.join("")
     .replace(/<br\b[^>]*>|<\/(?:p|div|li)>/gi, "\n")
     .replace(/<[^>]*>/g, "")
     .replace(/&(?:amp|lt|gt|quot|apos|nbsp|#\d+|#x[\da-f]+);/gi, (entity) => {
@@ -111,20 +135,44 @@ function* messages(input) {
 }
 
 /** @param {string | Uint8Array} source @param {Set<string>} addresses @param {{ limit?: number, existing?: Set<string> }} [options] */
-export async function parseSentMail(source, addresses, { limit = 30, existing } = {}) {
-  if (!addresses.size) throw new Error("Enter your sending email address to import only your messages.");
+export async function inspectSentMail(source, addresses, { limit = 30, existing } = {}) {
   const normalized = typeof source === "string" ? source.replace(/\r\n?/g, "\n").replace(/^\uFEFF/, "") : source;
-  const result = [];
-  const seen = new Set(existing);
+  const counts = { total: 0, included: 0, skippedSender: 0, skippedEmpty: 0, duplicates: 0 };
+  const detectedSenders = new Set();
+  const candidates = new Map();
   for (const { raw, fromMbox } of messages(normalized)) {
+    counts.total++;
     const email = await PostalMime.parse(raw);
-    if (!addresses.has(email.from?.address?.toLowerCase() ?? "")) continue;
-    const content = stripSentBody(email.text || htmlText(email.html || ""), fromMbox);
-    if (!content || seen.has(content)) continue;
-    seen.add(content);
+    const from = email.from?.address?.toLowerCase() ?? "";
+    if (from) detectedSenders.add(from);
+    if (!addresses.has(from)) { counts.skippedSender++; continue; }
+    const html = email.html ?? "";
+    const preferHtml = /<blockquote\b/i.test(html) || HTML_QUOTE.test(html) || HTML_THREAD_END.test(html);
+    const content = stripSentBody(preferHtml ? htmlText(html) : email.text || htmlText(html), fromMbox);
+    if (!content) { counts.skippedEmpty++; continue; }
+    if (existing?.has(content)) { counts.duplicates++; continue; }
     const sourceDate = Date.parse(email.date ?? "");
-    result.push({ name: email.subject?.trim() || "Sent message", content, ...(Number.isFinite(sourceDate) ? { sourceDate } : {}) });
-    if (result.length >= limit) break;
+    const message = { name: email.subject?.trim() || "Sent message", content, from, ...(Number.isFinite(sourceDate) ? { sourceDate } : {}) };
+    const previous = candidates.get(content);
+    if (previous) {
+      counts.duplicates++;
+      if ((previous.sourceDate ?? -Infinity) >= (message.sourceDate ?? -Infinity)) continue;
+    }
+    const substantive = (content.match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu)?.length ?? 0) >= 10;
+    candidates.set(content, { message, substantive });
   }
-  return result;
+  const selected = [...candidates.values()].sort((a, b) => Number(b.substantive) - Number(a.substantive) ||
+    (b.message.sourceDate ?? -Infinity) - (a.message.sourceDate ?? -Infinity))
+    .slice(0, Math.max(0, limit)).map(({ message }) => message);
+  counts.included = selected.length;
+  return { messages: selected, counts, detectedSenders: [...detectedSenders].sort() };
+}
+
+/** @param {string | Uint8Array} source @param {Set<string>} addresses @param {{ limit?: number, existing?: Set<string> }} [options] */
+export async function parseSentMail(source, addresses, options) {
+  if (!addresses.size) throw new Error("Enter your sending email address to import only your messages.");
+  const { messages } = await inspectSentMail(source, addresses, options);
+  return messages.map(({ name, content, sourceDate }) => ({
+    name, content, ...(sourceDate === undefined ? {} : { sourceDate }),
+  }));
 }

@@ -8,10 +8,10 @@ import { Icon, IconButton } from "../_components/Icon";
 import { useStudio } from "../_components/StudioProvider";
 import { inputClass, textareaClass } from "../_components/ui";
 import { useData } from "../_lib/DataProvider";
-import { readScopedProfile, refreshScopedProfile } from "../_lib/profile";
-import { profileDraftFormat, profileHref, profileIds, profileName } from "../_lib/profileLibrary.mjs";
-import { FORMATS, sampleFormat } from "../_lib/scopedVoice.mjs";
-import { deleteCorrection, deleteSample, hydrateSamples, readSample, updateSample } from "../_lib/storage";
+import { extractVoiceProfile, invalidateScopedProfile, readScopedProfile, refreshScopedProfile } from "../_lib/profile";
+import { profileDraftFormat, profileHref, profileIds, profileName, readinessSummary } from "../_lib/profileLibrary.mjs";
+import { FORMATS, isProfileStale, sampleFormat } from "../_lib/scopedVoice.mjs";
+import { deleteCorrection, deleteSample, hydrateSamples, loadProfile, loadSamples, readSample, saveProfile, updateSample } from "../_lib/storage";
 import { newDraft } from "../_lib/studioState";
 import type { Sample, SampleMeta, WritingFormat } from "../_lib/types";
 import "./profiles.css";
@@ -19,7 +19,6 @@ import "./profiles.css";
 const path = "/voice/profiles";
 const label: Record<WritingFormat, string> = { email: "Email", tweet: "Post / thread", blog: "Blog post" };
 const belongsTo = (sample: SampleMeta, id: string) => (sample.voiceId ?? "self") === id;
-const documentCount = (count: number) => `${count} document${count === 1 ? "" : "s"}`;
 const errorText = (error: unknown) => error instanceof Error ? error.message : String(error);
 
 export default function ProfilesPage() {
@@ -57,7 +56,7 @@ function Profiles() {
         <div className="profiles-identity">
           <ProfileMark voiceId={id} />
           <div><Link className="profiles-name" href={profileHref(id)}>{profileName(id)}</Link>
-            <p className="profiles-meta">{documentCount(samples.filter((s) => belongsTo(s, id)).length)}</p></div>
+            <p className="profiles-meta">{readinessSummary(samples.filter((s) => belongsTo(s, id)))}</p></div>
         </div>
         <WriteButton voiceId={id} sources={samples.filter((s) => belongsTo(s, id))} />
       </li>)}
@@ -94,7 +93,7 @@ function ProfileDetail({ voiceId, voiceTab, sources }: { voiceId: string; voiceT
   };
   return <>
     <header className="profiles-heading"><div className="profiles-identity"><ProfileMark voiceId={voiceId} />
-      <div><h1>{name}</h1><p>{documentCount(sources.length)}</p></div>
+      <div><h1>{name}</h1><p>{readinessSummary(sources)}</p></div>
     </div><WriteButton voiceId={voiceId} sources={sources} primary /></header>
     <nav className="profiles-tabs" aria-label="Profile section">
       <Link aria-label="Documents" title="Documents" aria-current={!voiceTab ? "page" : undefined} href={profileHref(voiceId)} scroll={false}><Icon name="folder" /></Link>
@@ -120,6 +119,7 @@ function Documents({ voiceId, sources, importing, openId, setOpenId }: {
     setError(""); setRemoving(true);
     try {
       await deleteSample(source.id);
+      invalidateScopedProfile(voiceId);
       if (openId === source.id) setOpenId();
       await refreshSamples();
     } catch (error) { setError(errorText(error)); }
@@ -139,13 +139,13 @@ function Documents({ voiceId, sources, importing, openId, setOpenId }: {
           </button>
           <IconButton disabled={removing} label={`Remove ${source.name}`} icon="trash" onClick={() => void remove(source)} />
         </div>
-        {openId === source.id && <SourceEditor id={source.id} />}
+        {openId === source.id && <SourceEditor id={source.id} voiceId={voiceId} />}
       </li>;
     })}</ul> : <div className="profiles-empty"><h2>No documents yet</h2></div>}
   </section>;
 }
 
-function SourceEditor({ id }: { id: string }) {
+function SourceEditor({ id, voiceId }: { id: string; voiceId: string }) {
   const { refreshSamples } = useData();
   const [sample, setSample] = useState<Sample>();
   const [loading, setLoading] = useState(true);
@@ -167,6 +167,7 @@ function SourceEditor({ id }: { id: string }) {
       setLoading(true); setError(""); setNotice("");
       try {
         await updateSample(id, { name: sample.name.trim(), format: sampleFormat(sample), text: sample.extractedPath ? undefined : sample.content });
+        invalidateScopedProfile(voiceId);
         await refreshSamples();
         setNotice("Changes saved.");
       } catch (error) { setError(errorText(error)); }
@@ -193,7 +194,7 @@ function SourceEditor({ id }: { id: string }) {
 }
 
 function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sources: SampleMeta[]; selectDocument: (id?: string) => void }) {
-  const { profile, corrections, refreshCorrections } = useData();
+  const { profile, corrections, refreshCorrections, refreshProfile } = useData();
   const { setMemoryOpen } = useStudio();
   const [format, setFormat] = useState<WritingFormat>(FORMATS.find((key) => sources.some((source) => sampleFormat(source) === key)) ?? "email");
   const [error, setError] = useState("");
@@ -216,8 +217,16 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
       <div className="profiles-formats" role="group" aria-label="Evidence format">
         {FORMATS.map((key) => <button key={key} aria-pressed={format === key} onClick={() => setFormat(key)}>{label[key]}</button>)}
       </div>
-      {examples.length > 0 && !formatAnalysis && <button className="profiles-button" disabled={busy} onClick={() => void run(async () => {
-        await refreshScopedProfile(voiceId, await hydrateSamples(sources));
+      {sources.length > 0 && !analysis && <button className="profiles-button" disabled={busy} onClick={() => void run(async () => {
+        const samples = await hydrateSamples(sources);
+        if (personal) {
+          const next = await extractVoiceProfile({ samples });
+          if (isProfileStale(next, await loadSamples())) throw new Error("Writing sources changed. Analyze sources again.");
+          if (!(await loadProfile())?.userEdited) await saveProfile(next, false);
+        } else {
+          await refreshScopedProfile(voiceId, samples);
+        }
+        await refreshProfile();
         setAnalysisVersion((version) => version + 1);
       })}>{busy ? "Working…" : "Analyze sources"}</button>}
     </div>
@@ -225,7 +234,7 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
     <div className="profiles-evidence">
       <h2>{label[format]} evidence</h2>
       {examples.length ? <>
-        <p className="profiles-meta">{documentCount(examples.length)} · {examples.reduce((total, source) => total + source.wordCount, 0).toLocaleString()} words</p>
+        <p className="profiles-meta">{readinessSummary(examples)} · {examples.reduce((total, source) => total + source.wordCount, 0).toLocaleString()} words</p>
         {formatAnalysis && <p className="profiles-prose">{formatAnalysis}</p>}
         <ul className="profiles-evidence-sources">{examples.map((source) => <li key={source.id}>
           <button onClick={() => selectDocument(source.id)}>{source.name} <span aria-hidden="true">↗</span></button>

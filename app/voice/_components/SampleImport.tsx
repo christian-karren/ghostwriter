@@ -2,15 +2,15 @@
 
 import { useEffect, useId, useRef, useState } from "react";
 import { addSample, hydrateSamples, isTauriEnv, listVoices, loadSamples } from "../_lib/storage";
-import { refreshScopedProfile } from "../_lib/profile";
+import { invalidateScopedProfile } from "../_lib/profile";
 import { articleContent, authorSlug, detectFormat, existingEmailBodies, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
-import { hasLeadingMailHeaders, isMbox, parseSentMail, senderAddresses } from "../_lib/sentMail.mjs";
+import { hasLeadingMailHeaders, inspectSentMail, isMbox, senderAddresses } from "../_lib/sentMail.mjs";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { FORMATS } from "../_lib/scopedVoice.mjs";
 import type { WritingFormat } from "../_lib/types";
 import { Banner, Card, FieldLabel, GhostButton, PrimaryButton, inputClass, textareaClass } from "./ui";
 
-type Entry = { id: string; name: string; content: string; format: WritingFormat; sent?: boolean; sourceDate?: number };
+type Entry = { id: string; name: string; content: string; format: WritingFormat; from?: string; sourceDate?: number };
 const accepted = ".txt,.md,.markdown,.pdf,.eml,.mbox";
 
 const MAX_URL_BYTES = 2 * 1024 * 1024;
@@ -72,7 +72,7 @@ async function readUrl(url: string) {
 }
 
 function reviewedContent(entry: Entry) {
-  return entry.sent ? entry.content : sampleImportContent(entry.content, entry.format);
+  return entry.from ? entry.content : sampleImportContent(entry.content, entry.format);
 }
 
 export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
@@ -85,6 +85,7 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
   const [paste, setPaste] = useState("");
   const [sender, setSender] = useState("");
   const [entries, setEntries] = useState<Entry[]>([]);
+  const [review, setReview] = useState<{ skipped: number; duplicates: number; detectedSenders: string[] }>();
   const [selectedVoice, setVoice] = useState(targetVoice ?? "self");
   const voice = targetVoice === "new" ? selectedVoice : targetVoice ?? selectedVoice;
   const [name, setName] = useState("");
@@ -109,49 +110,87 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
     setStatus(undefined);
     const items: Entry[] = [];
     const errors: string[] = [];
-    const add = (name: string, content: string, sent = false, forced?: WritingFormat, sourceDate?: number) => {
-      const pieces = sent ? [content.trim()].filter(Boolean) : splitWriting(content);
-      if (!pieces.length) throw new Error("No extractable writing; scanned PDFs need text first.");
-      pieces.forEach((part, index) => items.push({
-        id: crypto.randomUUID(), name: pieces.length > 1 ? `${name} (${index + 1})` : name,
-        content: part, format: sent ? "email" : forced ?? detectFormat(part), sent, sourceDate,
-      }));
-    };
-    const readMail = async (raw: string | Uint8Array) => {
+    const detectedSenders = new Set<string>();
+    const retryFiles: File[] = [];
+    let retryPaste = "";
+    let skipped = 0;
+    let duplicates = 0;
+    const aliases = senderAddresses(sender);
+    let reviewed: { raw: Set<string>; email: Set<string> } | undefined;
+    const existing = async () => {
+      if (reviewed) return reviewed;
       const saved = voice === "new" ? [] : await hydrateSamples((await loadSamples())
         .filter((sample) => (sample.voiceId ?? "self") === voice));
-      const existing = existingEmailBodies([...saved, ...entries.filter((item) => item.sent), ...items.filter((item) => item.sent)]);
-      const messages = await parseSentMail(raw, senderAddresses(sender), { existing });
-      if (!messages.length) throw new Error("No new messages matched the sending address.");
-      for (const message of messages) add(message.name, message.content, true, undefined, message.sourceDate);
+      const sources = [...saved, ...entries.map((entry) => ({ ...entry, content: reviewedContent(entry) }))];
+      reviewed = { raw: new Set(sources.map((source) => source.content.trim())), email: existingEmailBodies(sources) };
+      return reviewed;
+    };
+    const add = async (name: string, content: string, forced?: WritingFormat, sourceDate?: number, from?: string) => {
+      const pieces = from ? [content] : splitWriting(content);
+      if (!pieces.length) throw new Error("No readable writing found.");
+      const { raw, email } = await existing();
+      pieces.forEach((part, index) => {
+        const entry = { id: crypto.randomUUID(), name: pieces.length > 1 ? `${name} (${index + 1})` : name,
+          content: part, format: forced ?? detectFormat(part), sourceDate, from };
+        const cleaned = reviewedContent(entry);
+        if (!cleaned) { skipped++; return; }
+        if (raw.has(cleaned) || (entry.format === "email" && email.has(cleaned))) { duplicates++; return; }
+        raw.add(cleaned);
+        email.add(cleaned);
+        items.push(entry);
+      });
+    };
+    const readMail = async (raw: string | Uint8Array) => {
+      const { email } = await existing();
+      const { messages, counts, detectedSenders: found } = await inspectSentMail(raw, aliases, { existing: email });
+      found.forEach((address) => detectedSenders.add(address));
+      duplicates += counts.duplicates;
+      skipped += counts.total - counts.included - counts.duplicates;
+      if (!messages.length && !counts.duplicates) {
+        errors.push(aliases.size ? "No authored text matched those sending addresses. Check the detected senders." :
+          "Enter your sending email addresses to review only your own messages.");
+        return false;
+      }
+      for (const message of messages) await add(message.name, message.content, "email", message.sourceDate, message.from);
+      return true;
     };
     for (const file of files) {
       try {
         if (file.size > 64 * 1024 * 1024) throw new Error("File exceeds 64 MB.");
-        if (/\.(eml|mbox)$/i.test(file.name)) await readMail(new Uint8Array(await file.arrayBuffer()));
-        else if (isPdfFile(file)) add(file.name, await extractPdfText(file));
-        else if (/\.(txt|md|markdown)$/i.test(file.name) || /^text\//.test(file.type)) add(file.name, await file.text());
+        if (/\.(eml|mbox)$/i.test(file.name)) {
+          if (!await readMail(new Uint8Array(await file.arrayBuffer()))) retryFiles.push(file);
+        } else if (isPdfFile(file)) await add(file.name, await extractPdfText(file));
+        else if (/\.(txt|md|markdown)$/i.test(file.name) || /^text\//.test(file.type)) await add(file.name, await file.text());
         else throw new Error("Unsupported file type.");
-      } catch (error) { errors.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`); }
+      } catch (error) { skipped++; errors.push(`${file.name}: ${error instanceof Error ? error.message : String(error)}`); }
     }
     const value = paste.trim();
     if (value) {
       if (value.split(/\s+/).every((part) => /^https?:\/\/[^\s]+$/i.test(part))) {
-        if (isTauriEnv()) errors.push("The desktop app cannot import article URLs. Paste the article text instead.");
-        else for (const url of value.split(/\s+/)) {
-          try { const article = await readUrl(url); add(article.name, article.content, false, "blog", article.sourceDate); }
-          catch { errors.push(`${url}: Could not read directly. Paste the article text instead.`); }
+        if (isTauriEnv()) {
+          skipped += value.split(/\s+/).length;
+          errors.push("The desktop app cannot import article URLs. Paste the article text instead.");
+          retryPaste = paste;
+        } else for (const url of value.split(/\s+/)) {
+          try { const article = await readUrl(url); await add(article.name, article.content, "blog", article.sourceDate); }
+          catch {
+            skipped++;
+            retryPaste = [retryPaste, url].filter(Boolean).join("\n");
+            errors.push(`${url}: Could not read directly. Paste the article text instead.`);
+          }
         }
       } else {
         try {
-          if (pastedMail) await readMail(value);
-          else add("Pasted writing", value);
-        } catch (error) { errors.push(error instanceof Error ? error.message : String(error)); }
+          if (pastedMail) {
+            if (!await readMail(value)) retryPaste = paste;
+          } else await add("Pasted writing", value);
+        } catch (error) { skipped++; retryPaste = paste; errors.push(error instanceof Error ? error.message : String(error)); }
       }
     }
     setEntries((previous) => [...previous, ...items]);
-    setFiles([]);
-    setPaste(errors.length ? paste : "");
+    setFiles(retryFiles);
+    setPaste(retryPaste);
+    setReview({ skipped, duplicates, detectedSenders: [...detectedSenders].sort() });
     if (errors.length) setStatus({ error: true, text: errors.join(" · ") });
     setBusy(false);
     running.current = false;
@@ -186,17 +225,19 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
         const content = reviewedContent(item);
         if (!content) throw new Error(`${item.name}: no authored text remains. Remove it or change its format.`);
         if (!existing.has(content) && (item.format !== "email" || !existingEmail.has(content))) {
-          await addSample({ name: item.name, kind: item.sent ? "sent" : voiceId === "self" ? "own" : "liked",
+          await addSample({ name: item.name, kind: item.from ? "sent" : voiceId === "self" ? "own" : "liked",
             bytes: new TextEncoder().encode(content), mimeType: "text/plain", format: item.format, voiceId, sourceDate: item.sourceDate });
           existing.add(content);
           if (item.format === "email") existingEmail.add(content);
           saved++;
+          if (saved === 1) invalidateScopedProfile(voiceId);
         }
         setEntries((previous) => previous.filter((entry) => entry.id !== item.id));
       }
       setVoices(await listVoices());
       if (voice === "new") setVoice(voiceId);
       if (saved) await onSaved(voiceId, true);
+      setReview(undefined);
       setStatus({ text: saved ? `Saved ${saved} writing sample${saved === 1 ? "" : "s"}.` : "No new writing samples." });
     } catch (error) {
       if (saved) {
@@ -213,23 +254,9 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
     }
   }
 
-  async function build() {
-    if (running.current) return;
-    running.current = true;
-    setBusy(true);
-    try {
-      const samples = await hydrateSamples((await loadSamples()).filter((s) => (s.voiceId ?? "self") === voice));
-      const profile = await refreshScopedProfile(voice, samples);
-      setStatus({ text: profile.core || "Add writing samples before building a profile." });
-    } catch (error) {
-      setStatus({ error: true, text: error instanceof Error ? error.message : String(error) });
-    } finally {
-      setBusy(false);
-      running.current = false;
-    }
-  }
-
   return <Card className="space-y-3">
+    <FieldLabel htmlFor={`${id}-paste`}>{isTauriEnv() ? "Paste writing" : "Paste writing or a link"}</FieldLabel>
+    <textarea id={`${id}-paste`} className={textareaClass} rows={3} value={paste} disabled={busy} onChange={(event) => setPaste(event.target.value)} />
     {(targetVoice === "new" || (!targetVoice && allowAuthors)) && <div className="space-y-2">
       {!targetVoice && <>
       <FieldLabel htmlFor={`${id}-voice`}>Add to voice</FieldLabel>
@@ -244,7 +271,6 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
         setName(event.target.value);
         if (status?.existingVoice) setStatus(undefined);
       }} />}
-      {voice !== "self" && voice !== "new" && <GhostButton onClick={() => void build()} disabled={busy}>Build author profile</GhostButton>}
       {targetVoice === "new" && voice !== "new" && <GhostButton disabled={busy} onClick={() => { setVoice("new"); setStatus(undefined); }}>Change author</GhostButton>}
     </div>}
     <label className="dropzone block cursor-pointer px-4 py-6 text-center" htmlFor={`${id}-files`}
@@ -261,19 +287,25 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
         }} />
     </label>
     {files.map((file, index) => <div key={index}>{file.name} <GhostButton disabled={busy} onClick={() => setFiles((old) => old.filter((_, i) => i !== index))}>Remove</GhostButton></div>)}
-    <FieldLabel htmlFor={`${id}-paste`}>Paste writing or a link</FieldLabel>
-    <textarea id={`${id}-paste`} className={textareaClass} rows={3} value={paste} disabled={busy} onChange={(event) => setPaste(event.target.value)} />
     {needsSender && <div><FieldLabel htmlFor={`${id}-sender`}>Sending email addresses</FieldLabel>
       <input id={`${id}-sender`} className={inputClass} value={sender} disabled={busy} onChange={(event) => setSender(event.target.value)} /></div>}
-    <GhostButton disabled={busy || (!files.length && !paste.trim()) || (needsSender && !senderAddresses(sender).size)} onClick={() => void prepare()}>{busy ? "Working…" : "Review imports"}</GhostButton>
+    {review?.detectedSenders.length ? <p className="break-words text-sm">Detected senders: {review.detectedSenders.join(", ")}</p> : null}
+    <GhostButton disabled={busy || (!files.length && !paste.trim())} onClick={() => void prepare()}>{busy ? "Working…" : "Review imports"}</GhostButton>
+    {review && <p role="status" className="text-sm">{entries.length} included · {review.skipped} skipped · {review.duplicates} {review.duplicates === 1 ? "duplicate" : "duplicates"}</p>}
     {entries.length > 0 && <div className="space-y-2">
-      {entries.map((entry) => <div className="flex flex-wrap items-center gap-2" key={entry.id}>
-        <span title={reviewedContent(entry).slice(0, 240)}>{entry.name}</span>
-        <select aria-label={`Format for ${entry.name}`} value={entry.format} disabled={busy}
-          onChange={(event) => setEntries((previous) => previous.map((item) => item.id === entry.id ? { ...item, format: event.target.value as WritingFormat } : item))}>
-          {FORMATS.map((format) => <option key={format}>{format}</option>)}
-        </select>
-        <GhostButton disabled={busy} onClick={() => setEntries((old) => old.filter((item) => item.id !== entry.id))}>Remove</GhostButton>
+      {entries.map((entry) => <div className="space-y-2" key={entry.id}>
+        <details>
+          <summary className="cursor-pointer break-words">{entry.name} — Preview cleaned text</summary>
+          <div className="max-h-72 overflow-auto whitespace-pre-wrap break-words">{reviewedContent(entry) || "No authored text remains in this format."}</div>
+        </details>
+        {entry.from && <p className="break-words text-sm">Sender: {entry.from}</p>}
+        <div className="flex flex-wrap items-center gap-2">
+          <select aria-label={`Format for ${entry.name}`} value={entry.format} disabled={busy}
+            onChange={(event) => setEntries((previous) => previous.map((item) => item.id === entry.id ? { ...item, format: event.target.value as WritingFormat } : item))}>
+            {FORMATS.map((format) => <option key={format}>{format}</option>)}
+          </select>
+          <GhostButton disabled={busy} onClick={() => setEntries((old) => old.filter((item) => item.id !== entry.id))}>Remove</GhostButton>
+        </div>
       </div>)}
       <PrimaryButton disabled={busy || (voice === "new" && !name.trim())} onClick={() => void save()}>Save {entries.length} sample{entries.length === 1 ? "" : "s"}</PrimaryButton>
     </div>}
