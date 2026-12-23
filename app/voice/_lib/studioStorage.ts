@@ -131,6 +131,11 @@ function record(value: unknown): value is Record<string, unknown> {
   return !!value && typeof value === "object" && !Array.isArray(value);
 }
 
+function correctionEvents(value: unknown): { id: string }[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((event): event is { id: string } => record(event) && typeof event.id === "string");
+}
+
 function allowedWebKey(key: string) {
   return WEB_KEYS.some((allowed) => key === allowed) || /^gw\.voice-profile\.v2:[a-zA-Z0-9_-]+$/.test(key);
 }
@@ -169,13 +174,21 @@ export function createWebBackup(local: BackupLocal, store: WebBackupStore, withL
       const corrections = entries[WEB_KEYS[2]];
       if ((settings !== undefined && (!record(settings) || typeof settings.onboardingComplete !== "boolean" || typeof settings.temperature !== "number")) ||
         (profile !== undefined && (!record(profile) || typeof profile.markdown !== "string" || !record(profile.meta))) ||
-        (corrections !== undefined && (!record(corrections) || !Array.isArray(corrections.events) || !record(corrections.digest)))) {
+        (corrections !== undefined && (!record(corrections) || !Array.isArray(corrections.events) ||
+          correctionEvents(corrections.events).length !== corrections.events.length || !record(corrections.digest)))) {
         throw new Error("Backup contains invalid preferences, profile or corrections.");
       }
       const studio = data.studio === null ? null : parseStudio(JSON.stringify(data.studio ?? false));
       return withLock(async () => {
         const keys = [...Object.keys(entries), ...(studio ? [STUDIO_KEY] : [])];
         const before = new Map(keys.map((key) => [key, local.getItem(key)]));
+        if (record(corrections)) {
+          let existing: unknown;
+          try { existing = JSON.parse(before.get(WEB_KEYS[2]) ?? "null"); } catch { existing = null; }
+          const events = new Map(correctionEvents(record(existing) ? existing.events : null).map((event) => [event.id, event]));
+          for (const event of correctionEvents(corrections.events)) events.set(event.id, event);
+          entries[WEB_KEYS[2]] = { ...corrections, events: [...events.values()] };
+        }
         const written: string[] = [];
         try {
           for (const [key, value] of Object.entries(entries)) {

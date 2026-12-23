@@ -166,3 +166,18 @@ test("empty backups have no draft or settings side effects, and failed IndexedDB
   await assert.rejects(failing.importBundle(await exporter.exportBundle()), /IndexedDB full/);
   assert.equal(target.length, 0);
 });
+
+test("restoring corrections replaces matching IDs and keeps newer unmatched corrections", async () => {
+  const source = memoryLocal();
+  const target = memoryLocal();
+  const records = memoryRecords({ samples: [], generations: [] });
+  const key = "gw.corrections.v1";
+  const digest = { markdown: "", sourceCorrectionIds: [], generatedAt: 0 };
+  source.setItem(key, JSON.stringify({ events: [{ id: "shared", rewrite: "Backed up" }, { id: "old", rewrite: "Restored" }], digest }));
+  target.setItem(key, JSON.stringify({ events: [{ id: "shared", rewrite: "Existing" }, { id: "new", rewrite: "Keep me" }], digest }));
+  const backup = await createWebBackup(source, records, withLock).exportBundle();
+  assert.equal((await createWebBackup(target, records, withLock).importBundle(backup)).corrections, 2);
+  assert.deepEqual(JSON.parse(target.getItem(key)!).events, [
+    { id: "shared", rewrite: "Backed up" }, { id: "new", rewrite: "Keep me" }, { id: "old", rewrite: "Restored" },
+  ]);
+});
