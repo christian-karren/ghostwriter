@@ -31,7 +31,11 @@ export async function syncDerivedProfile(
   if (profile?.userEdited || (profile && ownSamples.length && !isProfileStale(profile, ownSamples))) return false;
   const scoped = ownSamples.length ? readScopedProfile("self", ownSamples) : undefined;
   if (scoped?.core.trim()) {
-    await save(derivedProfile(scoped.core, ownSamples), false);
+    try {
+      await save(derivedProfile(scoped.core, ownSamples), false);
+    } catch {
+      return false;
+    }
   } else if (profile) {
     await save({ profile: "", sampleIds: [], generatedAt: 0, model: "", sampleFingerprint: "" }, false);
   } else {

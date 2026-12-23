@@ -93,6 +93,10 @@ test("removing an unanalysed addition restores the matching personal summary wit
   assert.equal(await syncDerivedProfile(stored, added, save), true);
   assert.equal(stored, null);
   assert.equal(await syncDerivedProfile(stored, added, save), false);
+  const rejectedSave = t.mock.fn(async () => { throw new Error("QuotaExceededError"); });
+  assert.equal(await syncDerivedProfile(stored, sources, rejectedSave), false);
+  assert.equal(rejectedSave.mock.calls.length, 1);
+  assert.equal(readScopedProfile("self", [original]).core, core);
   assert.equal(await syncDerivedProfile(stored, sources, save), true);
   assert.equal(stored.profile, core);
   assert.deepEqual(stored.sampleIds, ["email"]);
