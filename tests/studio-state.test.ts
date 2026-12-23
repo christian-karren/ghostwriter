@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { draftingGuidance } from "../app/voice/_lib/correctionMemory.mjs";
 import { createConfirmedPreferenceSaver } from "../app/voice/_lib/correctionQueue.mjs";
-import { acceptSuggestion, conversationTitle, createOrResumeDraft, discardSuggestion, dismissLearningJob, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, proposeEditForDraft, purgeLearningJob, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, titleFrom, unsentBriefTitle, withStarter } from "../app/voice/_lib/studioState.ts";
+import { acceptSuggestion, cancelDraftSubmission, conversationTitle, createOrResumeDraft, discardSuggestion, dismissLearningJob, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, proposeEditForDraft, purgeLearningJob, removeDraft, searchUnsentBriefs, STUDIO_STARTERS, submitDraft, suggestionText, titleFrom, unsentBriefTitle, withStarter } from "../app/voice/_lib/studioState.ts";
 import { createStudioStorage } from "../app/voice/_lib/studioStorage.ts";
 import type { Correction } from "../app/voice/_lib/types";
 
@@ -61,6 +61,47 @@ test("submitting a recovered brief moves it out of unsent notes into conversatio
   assert.equal(unsentBriefTitle(submitted), null);
   assert.equal(isConversation(submitted), true);
   assert.equal(conversationTitle(submitted), brief.composer);
+});
+
+test("unsent-note search includes full text without changing the preview", () => {
+  const preview = "a".repeat(65);
+  const brief = { ...newDraft(), composer: preview + "\nA launch checklist" };
+  const attachment = { ...newDraft(), context: [{ id: "attachment", name: "Agenda.md", text: "Notes" }] };
+  const drafts = [newDraft(), brief, attachment, submitDraft(brief, brief.composer)];
+  assert.deepEqual(searchUnsentBriefs(drafts, "LaUnCh ChEcKlIsT"), [{ draft: brief, title: preview }]);
+  assert.deepEqual(searchUnsentBriefs(drafts, "agenda"), [{ draft: attachment, title: "Agenda.md" }]);
+  assert.deepEqual(searchUnsentBriefs(drafts, "").map(({ draft }) => draft), [brief, attachment]);
+  assert.deepEqual(searchUnsentBriefs(drafts, "missing"), []);
+});
+
+test("canceling the first submission restores the brief so New can resume it after reload", () => {
+  const state = emptyStudio();
+  const brief = { ...state.drafts[0], composer: "Write the launch email",
+    context: [{ id: "notes", name: "notes.md", text: "Keep this" }] };
+  const pending = submitDraft(brief, brief.composer);
+  assert.equal(conversationTitle(pending), brief.composer);
+  assert.equal(isConversation(pending), true);
+  const canceled = cancelDraftSubmission(pending, brief);
+  const reloaded = parseStudio(JSON.stringify({ ...state, drafts: [newDraft(), canceled] }));
+  assert.equal(createOrResumeDraft(reloaded).activeId, brief.id);
+  assert.deepEqual(searchUnsentBriefs(reloaded.drafts, ""), [{ draft: canceled, title: brief.composer }]);
+  assert.deepEqual(canceled, { ...brief, updatedAt: pending.updatedAt });
+  assert.equal(conversationTitle(submitDraft(canceled, canceled.composer)), brief.composer);
+});
+
+test("canceling a retry or revision does not turn an existing conversation into an unsent brief", () => {
+  const brief = { ...newDraft(), composer: "Write an email" };
+  const failed = submitDraft(brief, brief.composer);
+  const retry = submitDraft(failed, "Try again");
+  const generated = { ...failed, canvas: "Keep this writing" };
+  const revision = submitDraft(generated, "Tighten");
+  assert.equal(cancelDraftSubmission(retry, failed), retry);
+  assert.equal(cancelDraftSubmission(revision, generated), revision);
+  assert.equal(cancelDraftSubmission(generated, brief), generated);
+  assert.equal(cancelDraftSubmission(brief, brief), brief);
+  for (const draft of [retry, revision]) {
+    assert.notEqual(createOrResumeDraft({ ...emptyStudio(), drafts: [draft] }).activeId, draft.id);
+  }
 });
 
 test("submission names a conversation before a response and persists across failure/reload/retry", () => {
