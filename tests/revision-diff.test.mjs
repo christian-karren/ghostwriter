@@ -45,3 +45,26 @@ test("large revisions with distant edits only flag changed details", () => {
   assert.deepEqual(diffRevision(base, revised.replace("$50", "$75")).changedFacts, ["$50", "$75"]);
   assert.deepEqual(diffRevision(base, revised.replace("End firmly", "End firmly at $50")).changedFacts, ["$50"]);
 });
+
+test("a sign change highlights the complete old and new numeric fact", () => {
+  for (const [from, to] of [["-$500", "+$500"], ["-$500", "$500"], ["+5%", "-5%"], ["-100", "+100"], ["−100", "+100"]]) {
+    const { segments, changedFacts } = diffRevision("Net: " + from + ".", "Net: " + to + ".");
+    assert.deepEqual(changedFacts, [from, to]);
+    assert.deepEqual(segments.filter(({ kind }) => kind !== "same"), [
+      { kind: "del", text: from, fact: true },
+      { kind: "add", text: to, fact: true },
+    ]);
+  }
+  assert.deepEqual(diffRevision("Net: −$500 yesterday.", "Net: −$500 today.").changedFacts, []);
+});
+
+test("reformatting a hyphenated identifier does not change its numeric detail", () => {
+  const { hasChanges, changedFacts, segments } = diffRevision("Use ISO-9001.", "Use ISO 9001.");
+  assert.equal(hasChanges, true);
+  assert.deepEqual(changedFacts, []);
+  assert.deepEqual(segments.filter(({ kind }) => kind !== "same"), [
+    { kind: "del", text: "-" },
+    { kind: "add", text: " " },
+  ]);
+  assert.deepEqual(diffRevision("Net: ($500).", "Net: (-$500).").changedFacts, ["$500", "-$500"]);
+});

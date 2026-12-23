@@ -6,8 +6,8 @@ import { isTauri, invoke } from "@tauri-apps/api/core";
 import { useStudio } from "../_components/StudioProvider";
 import { useData } from "../_lib/DataProvider";
 import { buildDraftRequest } from "../_lib/prompt";
-import { buildContextPreview } from "../_lib/contextPreview.mjs";
-import { draftAttachmentContext, draftExampleQuery } from "../_lib/draftContext.mjs";
+import { buildContextPreview, buildTightenPreview } from "../_lib/contextPreview.mjs";
+import { draftAttachmentContext, draftExampleQuery, TIGHTEN_SELECTION_INSTRUCTION } from "../_lib/draftContext.mjs";
 import { generateText, isAbortError } from "../_lib/openai";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { draftVoiceOptions } from "../_lib/profileLibrary.mjs";
@@ -68,13 +68,15 @@ export default function WritingStudio() {
   }, [voiceSamples]);
 
   const visibleSamples = previewSamples?.source === voiceSamples ? previewSamples.data : undefined;
-  const contextPreview = useMemo(() => {
+  const previews = useMemo(() => {
     if (!draft || !visibleSamples) return undefined;
     const request = draft.composer.trim();
-    return buildContextPreview({ samples: visibleSamples, voiceId: draft.voiceId, format: draft.format,
+    const input = { samples: visibleSamples, voiceId: draft.voiceId, format: draft.format,
       query: draftExampleQuery(request, selection ? request : undefined, draftAttachmentContext(draft.context)),
-      attachments: draft.context, corrections });
+      attachments: draft.context, corrections };
+    return { composer: buildContextPreview(input), tighten: selection ? buildTightenPreview(input) : undefined };
   }, [draft, visibleSamples, selection, corrections]);
+  const contextPreview = previews?.composer;
   const suggestion = draft?.suggestion;
   const revisionDiff = useMemo(() => suggestion ? diffRevision(
     suggestion.selection ? suggestion.base.slice(suggestion.selection.start, suggestion.selection.end) : suggestion.base,
@@ -197,7 +199,7 @@ export default function WritingStudio() {
   const sourcesHref = `/voice/profiles?voice=${encodeURIComponent(draft.voiceId)}`;
   const voices = draftVoiceOptions(samples, draft.voiceId);
   const controls = <ComposerTools key={draft.id} voiceId={draft.voiceId} format={draft.format} voices={voices}
-    contextPreview={contextPreview} contextError={visibleSamples === null} sourcesHref={sourcesHref}
+    contextPreview={contextPreview} tightenExamples={previews?.tighten?.examples} contextError={visibleSamples === null} sourcesHref={sourcesHref}
     voiceLocked={hasDraft} formatLocked={hasDraft && !canClassifyArchive} busy={!!busyId} uploading={uploading}
     onVoice={(voiceId) => edit(draft.id, (d) => ({ ...d, voiceId }))}
     onFormat={(format: WritingFormat) => edit(draft.id, (d) => ({ ...d, format }))} onAttach={() => upload.current?.click()}
@@ -246,7 +248,7 @@ export default function WritingStudio() {
     {documentOpen && <section className="studio-canvas" aria-label="Editable draft canvas">
       <header className="studio-document-header">
         {!hasDraft && <IconButton label={focus ? "Show assistant" : "Hide assistant"} icon="chat" aria-pressed={!focus} onClick={() => setFocus(!focus)} />}
-        {selection && <button className="studio-focus-toggle" disabled={!!busyId} onClick={() => void requestDraft("Tighten this passage, keeping my meaning and voice.")}>Tighten selection</button>}
+        {selection && <button className="studio-focus-toggle" disabled={!!busyId} onClick={() => void requestDraft(TIGHTEN_SELECTION_INSTRUCTION)}>Tighten selection</button>}
       </header>
       {draft.suggestion && <div className="studio-revision" aria-label="Proposed revision"><div className="studio-section-heading"><strong>{draft.suggestion.selection ? "A revision to your selection" : "A proposed revision"}</strong><span>Your text is unchanged</span></div>
         <p className="studio-revision-instruction">{draft.suggestion.instruction}</p>
