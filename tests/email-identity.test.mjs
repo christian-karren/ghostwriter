@@ -128,11 +128,20 @@ test("the newest recognized remembered closing can replace or clear a sample clo
   assert.equal(renderStructuredEmail(response("Cheers,"), replacement, request), "Tuesday works.\n\nCheers,\nMorgan");
   assert.throws(() => renderStructuredEmail(response("Warmly,"), replacement, request), /identity not supported/);
 
-  const omitted = inferEmailIdentity(samples, "self", ["Avoid signing off with “best”.", 'Sign off with "Cheers,".']);
+  const omitted = inferEmailIdentity(samples, "self", ["Avoid signing off with “best”.", 'Sign off with "Best,".']);
   assert.equal(omitted.closing, "");
   assert.equal(omitted.signature, "Morgan");
   assert.throws(() => renderStructuredEmail(response("Best,"), omitted, request), /identity not supported/);
   assert.equal(renderStructuredEmail(JSON.stringify(email({ sender: part("Morgan", "profile") })), omitted, request), "Tuesday works.\n\nMorgan");
+});
+
+test("multiple avoided sign-offs suppress older matching preferences and the sample closing", () => {
+  const samples = [{ kind: "sent", content: "Ready.\n\nBest,\nMorgan" }];
+  const avoid = ["Avoid signing off with “cheers!”.", 'Avoid signing off with "Best".'];
+  assert.equal(inferEmailIdentity(samples, "self", avoid).closing, "");
+  const older = [...avoid, 'Sign off with "Cheers,".', 'Sign off with "Regards,".'];
+  assert.equal(inferEmailIdentity(samples, "self", older).closing, "Regards,");
+  assert.equal(inferEmailIdentity(samples, "self", ['Sign off with "Cheers,".', ...avoid]).closing, "Cheers,");
 });
 
 test("remembered rules cannot authorize arbitrary sign-offs or apply to an author profile", () => {

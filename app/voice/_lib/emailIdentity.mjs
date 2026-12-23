@@ -85,15 +85,17 @@ function preferred(values) {
 function rememberedClosing(lessons, sampleClose) {
   const rule = /^(sign off|avoid signing off) with (?:“([^”\r\n]+)”|"([^"\r\n]+)")(?: instead of (?:“[^”\r\n]+”|"[^"\r\n]+"))?\.?$/i;
   const comparable = (/** @type {string} */ text) => text.replace(/[,!]$/, "").toLowerCase();
+  const avoided = new Set();
   for (const lesson of lessons) {
     const match = rule.exec(lesson.trim());
     if (!match) continue;
     const value = (match[2] ?? match[3]).trim();
     if (!CLOSE.test(value)) continue;
-    if (match[1].toLowerCase() === "sign off") return value;
-    return comparable(value) === comparable(sampleClose) ? "" : sampleClose;
+    const key = comparable(value);
+    if (match[1].toLowerCase() === "avoid signing off") avoided.add(key);
+    else if (!avoided.has(key)) return value;
   }
-  return sampleClose;
+  return avoided.has(comparable(sampleClose)) ? "" : sampleClose;
 }
 
 /** @param {{voiceId?: string, format?: string, kind?: string, content: string}[]} samples @param {string} voiceId @param {string[]} [lessons] */
