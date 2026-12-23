@@ -1,3 +1,4 @@
+import { closeSync, openSync, unlinkSync } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
 
@@ -79,20 +80,43 @@ async function authorData(author) {
   return { author, samples, cases };
 }
 
-const dataset = await Promise.all(AUTHORS.map(authorData));
-for (const { author, samples, cases } of dataset) {
-  console.log(`${author}: ${samples.length} training, ${cases.length} held-out (${cases.map(({ id }) => id).join(", ")})`);
+const dryRun = process.argv.includes("--dry-run");
+if (!dryRun && !process.argv.includes("--allow-paid")) {
+  throw new Error("Pass --dry-run to check the dataset or --allow-paid to opt in to paid evaluation.");
 }
-if (!process.argv.includes("--dry-run")) {
-  if (!process.env.OPENAI_API_KEY) throw new Error("Set OPENAI_API_KEY to run the evaluation.");
+const key = process.env.OPENAI_API_KEY;
+if (!dryRun && !key) throw new Error("Set OPENAI_API_KEY to run the evaluation.");
+
+async function loadDataset() {
+  const dataset = await Promise.all(AUTHORS.map(authorData));
+  for (const { author, samples, cases } of dataset) {
+    console.log(`${author}: ${samples.length} training, ${cases.length} held-out (${cases.map(({ id }) => id).join(", ")})`);
+  }
+  return dataset;
+}
+if (dryRun) {
+  await loadDataset();
+} else {
+  const ledger = process.env.GW_EVAL_USAGE_FILE || join(homedir(), ".ghostwriter-enron-usage.json");
+  const lock = `${ledger}.lock`;
+  const fd = openSync(lock, "wx", 0o600);
+  try {
+    await evaluate(await loadDataset(), key, ledger);
+  } finally {
+    closeSync(fd);
+    unlinkSync(lock);
+  }
+}
+
+async function evaluate(dataset, key, ledger) {
   const budget = createBudget({
     dailyRequests: 500,
     dailyTokens: 3_000_000,
     maxSpend: 3.50,
     rates: DEFAULT_RATES,
-    path: process.env.GW_EVAL_USAGE_FILE || join(homedir(), ".ghostwriter-enron-usage.json"),
+    path: ledger,
   });
-  const openai = createOpenAI({ key: process.env.OPENAI_API_KEY, model: DEFAULT_MODEL });
+  const openai = createOpenAI({ key, model: DEFAULT_MODEL });
   let input = 0;
   let output = 0;
   let spend = 0;
