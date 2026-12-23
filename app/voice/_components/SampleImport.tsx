@@ -3,7 +3,7 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { addSample, hydrateSamples, isTauriEnv, listVoices, loadSamples } from "../_lib/storage";
 import { invalidateScopedProfile } from "../_lib/profile";
-import { articleContent, authorSlug, detectFormat, existingEmailBodies, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
+import { articleContent, authorSlug, existingEmailBodies, reviewWritingFormat, sampleImportContent, splitWriting } from "../_lib/sampleImport.mjs";
 import { hasLeadingMailHeaders, inspectSentMail, isMbox, senderAddresses } from "../_lib/sentMail.mjs";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { FORMATS } from "../_lib/scopedVoice.mjs";
@@ -131,7 +131,7 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
       const { raw, email } = await existing();
       pieces.forEach((part, index) => {
         const entry = { id: crypto.randomUUID(), name: pieces.length > 1 ? `${name} (${index + 1})` : name,
-          content: part, format: forced ?? detectFormat(part), sourceDate, from };
+          content: part, format: forced ?? reviewWritingFormat(part), sourceDate, from };
         const cleaned = reviewedContent(entry);
         if (!cleaned) { skipped++; return; }
         if (raw.has(cleaned) || (entry.format === "email" && email.has(cleaned))) { duplicates++; return; }

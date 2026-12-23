@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { articleContent, authorSlug, detectFormat, existingEmailBodies, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
+import { articleContent, authorSlug, detectFormat, existingEmailBodies, reviewWritingFormat, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
 import { hasLeadingMailHeaders, inspectSentMail, parseSentMail, senderAddresses, stripSentBody } from "../app/voice/_lib/sentMail.mjs";
 
 test("author voice slugs preserve non-Latin names and existing Latin normalization", () => {
@@ -18,6 +18,15 @@ test("inferred and manually selected email imports keep only authored text", () 
   assert.equal(detectFormat(ambiguous), "blog");
   assert.equal(sampleImportContent(ambiguous, "email"), "Friday works.");
   assert.equal(sampleImportContent(ambiguous, "blog"), ambiguous);
+});
+
+test("review keeps pasted writing when the guessed email format would strip all of it", () => {
+  const excerpt = "On Dec 1, Pat wrote:\n\nThose words became the opening line of the story.";
+  assert.equal(detectFormat(excerpt), "email");
+  assert.equal(sampleImportContent(excerpt, "email"), "");
+  assert.equal(reviewWritingFormat(excerpt), "blog");
+  assert.equal(sampleImportContent(excerpt, reviewWritingFormat(excerpt)), excerpt);
+  assert.equal(reviewWritingFormat("Friday works.\n\n" + excerpt), "email");
 });
 
 test("Outlook exports keep the body after leading headers but not the quoted thread", async () => {

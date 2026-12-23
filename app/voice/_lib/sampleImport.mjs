@@ -69,6 +69,12 @@ export function sampleImportContent(text, format) {
   return stripSentBody(outlookExport ? normalized.slice(separator + 2) : normalized);
 }
 
+/** @param {string} text */
+export function reviewWritingFormat(text) {
+  const format = detectFormat(text);
+  return format === "email" && !sampleImportContent(text, format) ? "blog" : format;
+}
+
 /** @param {{content: string, format?: string, kind?: string}[]} samples */
 export function existingEmailBodies(samples) {
   return new Set(samples.flatMap(({ content, format, kind }) => {
