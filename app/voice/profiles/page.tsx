@@ -196,7 +196,7 @@ function SourceEditor({ source, voiceId }: { source: SampleMeta; voiceId: string
 
 function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sources: SampleMeta[]; selectDocument: (id?: string) => void }) {
   const { profile, corrections, refreshCorrections, refreshProfile } = useData();
-  const { setMemoryOpen } = useStudio();
+  const { setMemoryOpen, purgeLearningCopy } = useStudio();
   const [format, setFormat] = useState<WritingFormat>(FORMATS.find((key) => sources.some((source) => sampleFormat(source) === key)) ?? "email");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
@@ -252,7 +252,9 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
           <button className="profiles-button profiles-quiet" disabled={busy} onClick={() => {
             if (window.confirm("Forget these learned preferences?")) void run(async () => {
               await deleteCorrection(entry.id);
+              const purged = await purgeLearningCopy(entry.id);
               await refreshCorrections();
+              if (!purged) setError("Preference forgotten. Retry saving the studio to remove the learning copy from device storage.");
             });
           }}>Forget</button></div>
         <details><summary>Example edit</summary><p className="profiles-prose"><strong>Before</strong> {entry.draft}</p><p className="profiles-prose"><strong>After</strong> {entry.rewrite}</p></details>

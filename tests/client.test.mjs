@@ -1,13 +1,28 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { generateText } from "../app/voice/_lib/openai.ts";
+import { checkDraftingReadiness, generateText } from "../app/voice/_lib/openai.ts";
+import { voicePatternRates } from "../app/voice/_lib/voiceRetry.mjs";
 import { inferEmailIdentity } from "../app/voice/_lib/emailIdentity.mjs";
 import { email, part } from "./email-fixture.mjs";
 import { MAX_BODY_BYTES } from "../shared/request-limits.mjs";
 
 const input = { systemPrompt: "System", userPrompt: "Draft", maxOutputTokens: 512 };
 const result = { text: "A draft", finishReason: "stop", model: "gpt-4.1-mini" };
+
+test("desktop asks the native readiness command without generating a draft", async (t) => {
+  const unavailable = { status: "unconfigured", source: "none", retryable: false, code: "unconfigured", message: "Not configured." };
+  const invoke = t.mock.fn(async () => unavailable);
+  globalThis.isTauri = true;
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.isTauri;
+  });
+  assert.deepEqual(await checkDraftingReadiness(), unavailable);
+  assert.deepEqual(invoke.mock.calls[0].arguments, ["check_drafting_readiness", { deviceId: null }, undefined]);
+  assert.equal(invoke.mock.callCount(), 1);
+});
 
 test("desktop forwards the operation and a stable device identity through native IPC", async (t) => {
   const invoke = t.mock.fn(async () => result);
@@ -66,9 +81,39 @@ test("browser forwards cancellation to fetch without serializing the signal", as
 
 test("desktop ignores results from canceled native requests", async (t) => {
   const controller = new AbortController();
-  const invoke = t.mock.fn(async () => {
-    controller.abort();
-    return result;
+  const invoke = t.mock.fn(async (command) => {
+    if (command === "register_generate_text") return "native-id";
+    if (command === "generate_text") queueMicrotask(() => controller.abort());
+    return { ...result, text: "Imagine a better draft." };
+  });
+  globalThis.isTauri = true;
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.isTauri;
+  });
+  const request = { systemPrompt: input.systemPrompt, messages: [{ role: "user", content: input.userPrompt }] };
+  const applyDraft = t.mock.fn();
+  await assert.rejects(generateText({
+    ...request,
+    signal: controller.signal,
+    styleRates: voicePatternRates(["A plain sentence. ".repeat(200)]),
+  }).then(applyDraft), { name: "AbortError" });
+  assert.equal(applyDraft.mock.callCount(), 0);
+  const calls = invoke.mock.calls.map((call) => call.arguments);
+  assert.deepEqual(calls[1][1].input, request);
+  assert.equal(calls[1][1].requestId, "native-id");
+  assert.deepEqual(calls.map(([command]) => command), ["register_generate_text", "generate_text", "cancel_generate_text"]);
+  assert.deepEqual(calls[2][1], { requestId: "native-id" });
+});
+
+test("desktop cancels a registration that resolves after abort without starting generation", async (t) => {
+  const controller = new AbortController();
+  const invoke = t.mock.fn(async (command) => {
+    if (command === "register_generate_text") {
+      controller.abort();
+      return "native-id";
+    }
   });
   globalThis.isTauri = true;
   globalThis.window = { __TAURI_INTERNALS__: { invoke } };
@@ -77,7 +122,21 @@ test("desktop ignores results from canceled native requests", async (t) => {
     delete globalThis.isTauri;
   });
   await assert.rejects(generateText({ ...input, signal: controller.signal }), { name: "AbortError" });
-  assert.deepEqual(invoke.mock.calls[0].arguments[1].input, input);
+  assert.deepEqual(invoke.mock.calls.map(({ arguments: [command] }) => command), ["register_generate_text", "cancel_generate_text"]);
+});
+
+test("desktop cancellation rejection is an AbortError, not a drafting error", async (t) => {
+  const invoke = t.mock.fn(async (command) => {
+    if (command === "register_generate_text") return "native-id";
+    if (command === "generate_text") throw "generation_cancelled";
+  });
+  globalThis.isTauri = true;
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.isTauri;
+  });
+  await assert.rejects(generateText({ ...input, signal: new AbortController().signal }), { name: "AbortError" });
 });
 
 test("oversized serialized CJK context is blocked before network or native IPC", async (t) => {

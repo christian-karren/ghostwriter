@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { buildContextPreview, buildTightenPreview } from "../app/voice/_lib/contextPreview.mjs";
+import { draftAttachmentContext, draftExampleQuery, TIGHTEN_SELECTION_INSTRUCTION } from "../app/voice/_lib/draftContext.mjs";
 import { email, part } from "./email-fixture.mjs";
 
 const appRoot = new URL("../app/", import.meta.url).href;
@@ -37,6 +39,26 @@ function setup(t, samples = [], profile = { exists: false }, corrections = []) {
   t.after(() => { delete globalThis.window; delete globalThis.isTauri; });
   return { sent, output: (text) => { output = text; } };
 }
+
+test("Tighten selection previews the examples in its fixed request, not the typed request", async (t) => {
+  const samples = ["Quartz mineral notes.", ...Array.from({ length: 5 }, (_, i) => `Ordinary sample ${i}.`), "Tighten this passage."]
+    .map((content, i) => ({ id: String(i), content, format: "email" }));
+  setup(t, samples);
+  const attachments = [{ id: "brief", name: "Brief.md", text: "Supplementary context." }];
+  const context = draftAttachmentContext(attachments);
+  const scope = { voiceId: "self", format: "email" };
+  const previewInput = { ...scope, samples, attachments, corrections: { corrections: [], digest: "" } };
+  const composerPreview = buildContextPreview({ ...previewInput, query: draftExampleQuery("Quartz", "Quartz", context) });
+  const tightenPreview = buildTightenPreview(previewInput);
+  const request = TIGHTEN_SELECTION_INSTRUCTION;
+  const { systemPrompt } = await buildDraftRequest({
+    ...scope, request, context, canvas: "Selected words.", selection: { start: 0, end: 8, instruction: request },
+  });
+  assert.equal(composerPreview.examples[0].id, "0");
+  assert.equal(tightenPreview.examples[0].id, "6");
+  assert.deepEqual(tightenPreview.examples.map(({ excerpt }) => excerpt),
+    JSON.parse(systemPrompt.match(/^Voice examples: (.*)$/m)[1]));
+});
 
 test("fresh email honors explicit names without source identity and keeps client policy out of IPC", async (t) => {
   const s = setup(t);

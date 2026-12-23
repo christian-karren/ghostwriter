@@ -77,14 +77,32 @@ async function sendOnce({ operation = "draft", signal, ...request }: TransportOp
     });
   }
   if (isTauri()) {
+    let requestId: string | undefined;
+    const cancel = () => {
+      if (requestId) void invoke("cancel_generate_text", { requestId }).catch(() => undefined);
+    };
     try {
-      const result = await invoke<GenerateResult>("generate_text", { input: request, operation, deviceId: deviceId() });
+      if (signal) {
+        requestId = await invoke<string>("register_generate_text");
+        signal.addEventListener("abort", cancel, { once: true });
+        if (signal.aborted) {
+          cancel();
+          throwIfAborted(signal);
+        }
+      }
+      const result = await invoke<GenerateResult>("generate_text", {
+        input: request, operation, deviceId: deviceId(), ...(requestId && { requestId }),
+      });
       throwIfAborted(signal);
       return result;
     } catch (error) {
       throwIfAborted(signal);
       if (isAbortError(error)) throw error;
+      if (error === "generation_cancelled") throw new DOMException("Canceled", "AbortError");
       throw new DraftingError(error);
+    } finally {
+      signal?.removeEventListener("abort", cancel);
+      if (!signal?.aborted) cancel();
     }
   }
 

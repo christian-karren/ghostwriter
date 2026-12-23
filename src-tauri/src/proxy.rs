@@ -1,8 +1,11 @@
 use reqwest::header::HeaderValue;
 use reqwest::{Client, Url};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 use std::future::Future;
+use std::sync::Mutex;
 use std::time::Duration;
+use tokio::sync::watch;
 
 use crate::error::{AppError, AppResult};
 use crate::openai::{GenerateInput, GenerateResult};
@@ -12,6 +15,57 @@ const MAX_RESPONSE_BYTES: usize = 512 * 1024;
 const MAX_DEVICE_ID_LEN: usize = 128;
 
 pub struct ProxyClient(Client);
+
+#[derive(Default)]
+pub struct GenerationRequests(Mutex<HashMap<String, (watch::Sender<()>, bool)>>);
+
+struct ActiveRequest<'a> {
+    requests: &'a GenerationRequests,
+    id: &'a str,
+}
+
+impl Drop for ActiveRequest<'_> {
+    fn drop(&mut self) {
+        self.requests.cancel(self.id);
+    }
+}
+
+impl GenerationRequests {
+    pub fn register(&self) -> String {
+        let id = uuid::Uuid::now_v7().to_string();
+        self.0.lock().unwrap().insert(id.clone(), (watch::channel(()).0, false));
+        id
+    }
+
+    pub fn cancel(&self, id: &str) {
+        self.0.lock().unwrap().remove(id);
+    }
+
+    pub async fn run<T>(
+        &self,
+        id: Option<&str>,
+        operation: impl Future<Output = AppResult<T>>,
+    ) -> AppResult<T> {
+        let Some(id) = id else { return operation.await };
+        let mut cancelled = {
+            let mut requests = self.0.lock().unwrap();
+            let Some((sender, started)) = requests.get_mut(id) else {
+                return Err(AppError::GenerationCancelled);
+            };
+            if *started {
+                return Err(AppError::Invalid("generation already started".into()));
+            }
+            *started = true;
+            sender.subscribe()
+        };
+        let _request = ActiveRequest { requests: self, id };
+        tokio::select! {
+            biased;
+            _ = cancelled.changed() => Err(AppError::GenerationCancelled),
+            result = operation => result,
+        }
+    }
+}
 
 impl ProxyClient {
     pub fn new() -> Result<Self, reqwest::Error> {
@@ -404,6 +458,18 @@ mod tests {
         mpsc::Receiver<CapturedRequest>,
         thread::JoinHandle<()>,
     ) {
+        spawn_response_server(status_line, response_body, |_| true)
+    }
+
+    fn spawn_response_server(
+        status_line: &'static str,
+        response_body: String,
+        before_reply: impl FnOnce(&mut std::net::TcpStream) -> bool + Send + 'static,
+    ) -> (
+        String,
+        mpsc::Receiver<CapturedRequest>,
+        thread::JoinHandle<()>,
+    ) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let addr = listener.local_addr().unwrap();
         let (tx, rx) = mpsc::channel();
@@ -461,6 +527,10 @@ mod tests {
                 body,
             });
 
+            if !before_reply(&mut stream) {
+                return;
+            }
+
             let reply = format!(
                 "HTTP/1.1 {status_line}\r\nContent-Type: application/json\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
                 response_body.len(),
@@ -480,6 +550,63 @@ mod tests {
             "maxOutputTokens": 512
         }))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn cancel_before_start_does_not_poll_the_generation() {
+        let requests = GenerationRequests::default();
+        let id = requests.register();
+        requests.cancel(&id);
+        let result: AppResult<()> = requests.run(Some(&id), async {
+            unreachable!("cancelled generation should never start")
+        }).await;
+        assert!(matches!(result, Err(AppError::GenerationCancelled)));
+        assert!(requests.0.lock().unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn cancels_delayed_native_http_and_next_request_succeeds() {
+        let requests = std::sync::Arc::new(GenerationRequests::default());
+        let id = requests.register();
+        let (closed_tx, closed_rx) = mpsc::channel();
+        let (base, arrived, server) = spawn_response_server("200 OK", String::new(), move |stream| {
+            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
+            let result = stream.read(&mut [0; 1]);
+            closed_tx.send(matches!(result, Ok(0)) ||
+                matches!(result, Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset)).unwrap();
+            false
+        });
+        let handle = tokio::spawn({
+            let requests = requests.clone();
+            let id = id.clone();
+            async move {
+                let client = ProxyClient::new().unwrap();
+                requests.run(Some(&id), dispatch_generate(None, |_, _| async {
+                    unreachable!("synthetic request should use the loopback proxy")
+                }, &client, &base, Some("draft"), None, sample_input())).await
+            }
+        });
+        let arrived = tokio::task::spawn_blocking(move || arrived.recv_timeout(Duration::from_secs(3)))
+            .await.unwrap().unwrap();
+        assert_eq!((arrived.method.as_str(), arrived.path.as_str()), ("POST", "/draft"));
+        requests.cancel(&id);
+        let result = tokio::time::timeout(Duration::from_secs(2), handle).await.unwrap().unwrap();
+        assert!(matches!(result, Err(AppError::GenerationCancelled)));
+        assert!(tokio::task::spawn_blocking(move || closed_rx.recv_timeout(Duration::from_secs(3)))
+            .await.unwrap().unwrap());
+        server.join().unwrap();
+        assert!(requests.0.lock().unwrap().is_empty());
+
+        let (base, _arrived, server) = spawn_single_response_server("200 OK",
+            json!({"text":"next draft","finishReason":"stop","model":"test"}).to_string());
+        let client = ProxyClient::new().unwrap();
+        let next_id = requests.register();
+        let result = requests.run(Some(&next_id), dispatch_generate(None, |_, _| async {
+            unreachable!("synthetic request should use the loopback proxy")
+        }, &client, &base, Some("draft"), None, sample_input())).await.unwrap();
+        assert_eq!(result.text, "next draft");
+        server.join().unwrap();
+        assert!(requests.0.lock().unwrap().is_empty());
     }
 
     #[test]

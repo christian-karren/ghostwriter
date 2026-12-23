@@ -1,5 +1,5 @@
 import { draftingGuidance } from "./correctionMemory.mjs";
-import { draftExamples } from "./draftContext.mjs";
+import { draftAttachmentContext, draftExampleQuery, draftExamples, TIGHTEN_SELECTION_INSTRUCTION } from "./draftContext.mjs";
 import { draftVoiceExcerpts } from "./scopedVoice.mjs";
 
 /** @param {number} count @param {"email" | "tweet" | "blog"} format */
@@ -31,4 +31,12 @@ export function buildContextPreview({ samples, voiceId, format, query, attachmen
     }),
     savedPreferences: draftingGuidance(corrections, { voiceId, format }),
   };
+}
+
+/** @param {Omit<Parameters<typeof buildContextPreview>[0], "query">} input */
+export function buildTightenPreview(input) {
+  const instruction = TIGHTEN_SELECTION_INSTRUCTION;
+  return buildContextPreview({
+    ...input, query: draftExampleQuery(instruction, instruction, draftAttachmentContext(input.attachments)),
+  });
 }
