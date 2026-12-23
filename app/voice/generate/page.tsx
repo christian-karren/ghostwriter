@@ -33,7 +33,7 @@ function download(text: string, filename: string) {
 }
 
 export default function WritingStudio() {
-  const { active: draft, state, edit, saveError, loadError, learningId, notice, finish, setMemoryOpen, retrySave } = useStudio();
+  const { active: draft, state, edit, saveError, loadError, learningId, notice, finish, proposeEdit, setMemoryOpen, retrySave } = useStudio();
   const { samples, corrections } = useData();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -210,6 +210,7 @@ export default function WritingStudio() {
       <div className="studio-finish-actions">
         <IconButton label="Copy draft" icon="copy" disabled={!hasDraft} onClick={() => void complete("copy")} />
         <IconButton label="Export draft" icon="export" disabled={!hasDraft} onClick={() => void complete("export")} />
+        {draft.voiceId === "self" && <IconButton label="Propose a writing preference from this edit" icon="style" onClick={() => proposeEdit(draft.id)} />}
         <IconButton label={draft.done ? "Draft finished" : "Finish draft"} icon="check" disabled={!hasDraft || draft.done} onClick={() => void complete("done")} />
         <IconButton label={focus ? "Show assistant" : "Hide assistant"} icon="chat" aria-pressed={!focus} onClick={() => setFocus(!focus)} />
       </div>
