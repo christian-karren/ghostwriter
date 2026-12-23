@@ -288,19 +288,29 @@ pub(crate) fn validate(state: &StudioState) -> AppResult<Vec<String>> {
     Ok(ids)
 }
 
-async fn save(
-    root: &DataRoot,
-    state: &StudioState,
-    expected_revision: Option<u64>,
-    migrating: bool,
-) -> AppResult<Metadata> {
+#[derive(Clone, Copy)]
+enum SaveMode {
+    Edit(Option<u64>),
+    Migrate,
+    Restore,
+}
+
+async fn save(root: &DataRoot, state: &StudioState, mode: SaveMode) -> AppResult<Metadata> {
     let mut recovered = false;
     let meta_path = root.studio_meta();
     let backup_path = root.studio_last_good_dir().join("state.json");
-    let previous = recover(&meta_path, &backup_path, valid_meta, &mut recovered).await?;
+    let previous = match recover(&meta_path, &backup_path, valid_meta, &mut recovered).await {
+        Err(_) if matches!(mode, SaveMode::Restore) => None,
+        result => result?,
+    };
     let revision = previous
         .as_ref()
         .map_or(Ok(0), |meta| current_revision(meta, recovered))?;
+    let expected_revision = match mode {
+        SaveMode::Edit(expected) => expected,
+        SaveMode::Migrate => Some(0),
+        SaveMode::Restore => None,
+    };
     if expected_revision.is_some_and(|expected| expected != revision) {
         return Err(AppError::Proxy("CONFLICT: Studio changed in another window. Copy or export this draft before reloading.".into()));
     }
@@ -313,7 +323,7 @@ async fn save(
         revision: revision
             .checked_add(1)
             .ok_or_else(|| invalid("revision overflow"))?,
-        migrated_at: if migrating {
+        migrated_at: if matches!(mode, SaveMode::Migrate) {
             Some(chrono::Utc::now().timestamp_millis() as u64)
         } else {
             previous.as_ref().and_then(|meta| meta.migrated_at)
@@ -351,20 +361,19 @@ pub async fn write(
     expected_revision: Option<u64>,
 ) -> AppResult<u64> {
     let _lock = lock(root).await?;
-    write_locked(root, state, expected_revision).await
+    Ok(save(root, state, SaveMode::Edit(expected_revision))
+        .await?
+        .revision)
 }
 
-pub(crate) async fn write_locked(
-    root: &DataRoot,
-    state: &StudioState,
-    expected_revision: Option<u64>,
-) -> AppResult<u64> {
-    Ok(save(root, state, expected_revision, false).await?.revision)
+pub(crate) async fn restore_locked(root: &DataRoot, state: &StudioState) -> AppResult<()> {
+    save(root, state, SaveMode::Restore).await?;
+    Ok(())
 }
 
 pub async fn migrate(root: &DataRoot, state: &StudioState) -> AppResult<Migration> {
     let _lock = lock(root).await?;
-    let expected = save(root, state, Some(0), true).await?;
+    let expected = save(root, state, SaveMode::Migrate).await?;
     let (copied, meta) = read_files(root).await?;
     if copied.recovered_from_last_good
         || copied.state.as_ref() != Some(state)
