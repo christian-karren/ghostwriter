@@ -378,3 +378,10 @@ test("export names are safe, readable and don't contain path separators", () => 
   assert.equal(exportName(""), "ghostwriter-draft.md");
   assert.equal(exportName("日本語の文章"), "日本語の文章.md");
 });
+
+test("export names keep a supplementary Unicode letter at the length boundary", () => {
+  const prefix = "a".repeat(69);
+  const filename = exportName(prefix + "\ud800𐐀rest");
+  assert.equal(filename, prefix + "𐐀.md");
+  assert.equal(new TextDecoder().decode(new TextEncoder().encode(filename)), filename);
+});

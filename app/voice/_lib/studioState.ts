@@ -79,8 +79,12 @@ function wellFormedTitle(title: string): string {
   return title.replace(/\p{Surrogate}/gu, "\ufffd");
 }
 
+function shortenTitle(title: string, limit: number): string {
+  return wellFormedTitle(Array.from(title).slice(0, limit).join(""));
+}
+
 export function titleFrom(text: string): string {
-  return wellFormedTitle(Array.from(text.replace(/\s+/g, " ").trim()).slice(0, 65).join(""));
+  return shortenTitle(text.replace(/\s+/g, " ").trim(), 65);
 }
 
 export function normalizeStudioTitles(state: StudioState): StudioState {
@@ -285,5 +289,6 @@ export function dismissLearningJob(state: StudioState, jobId: string): StudioSta
 }
 
 export function exportName(title: string): string {
-  return (title.replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s+/g, "-").slice(0, 70) || "ghostwriter-draft") + ".md";
+  const basename = title.replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s+/g, "-");
+  return (shortenTitle(basename, 70) || "ghostwriter-draft") + ".md";
 }
