@@ -362,6 +362,7 @@ async fn save(root: &DataRoot, state: &StudioState, mode: SaveMode) -> AppResult
         .await?;
         retained_files.insert(name);
     }
+    write_atomic_string(&meta_path, &serde_json::to_string(&meta)?).await?;
     if let Some(mut last_good) = previous {
         let retained_drafts: HashSet<_> = meta.draft_ids.iter().collect();
         last_good
@@ -382,11 +383,10 @@ async fn save(root: &DataRoot, state: &StudioState, mode: SaveMode) -> AppResult
             .jobs
             .retain(|job| job["id"].as_str().is_some_and(|id| retained.contains(id)));
         last_good.revision = revision;
-        write_atomic_string(&backup_path, &serde_json::to_string(&last_good)?).await?;
+        let _ = write_atomic_string(&backup_path, &serde_json::to_string(&last_good)?).await;
     }
-    write_atomic_string(&meta_path, &serde_json::to_string(&meta)?).await?;
-    prune_deleted_drafts(&root.studio_drafts_dir(), &retained_files).await?;
-    prune_deleted_drafts(&root.studio_last_good_dir(), &retained_files).await?;
+    let _ = prune_deleted_drafts(&root.studio_drafts_dir(), &retained_files).await;
+    let _ = prune_deleted_drafts(&root.studio_last_good_dir(), &retained_files).await;
     Ok(meta)
 }
 
