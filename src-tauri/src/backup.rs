@@ -212,7 +212,24 @@ pub async fn export_bundle(root: &DataRoot) -> AppResult<String> {
 }
 
 pub async fn import_bundle(root: &DataRoot, bundle_json: &str) -> AppResult<RestoreSummary> {
-    let bundle: Bundle = serde_json::from_str(bundle_json)?;
+    let mut value: Value = serde_json::from_str(bundle_json)?;
+    if value.get("format").is_none()
+        && value.get("activeId").is_some()
+        && value.get("drafts").is_some()
+        && value.get("jobs").is_some()
+    {
+        if strip_secrets(&mut value) {
+            return Err(invalid("contains credential fields"));
+        }
+        let state: StudioState = serde_json::from_value(value)?;
+        studio::validate(&state)?;
+        studio::write(root, &state, None).await?;
+        return Ok(RestoreSummary {
+            drafts: state.drafts.len(),
+            ..Default::default()
+        });
+    }
+    let bundle: Bundle = serde_json::from_value(value)?;
     if bundle.format != FORMAT || bundle.version != 1 {
         return Err(invalid("unsupported format or version"));
     }
@@ -274,6 +291,28 @@ pub async fn import_backup(app: AppHandle, bundle_json: String) -> AppResult<Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn restore_raw_studio_recovery_copy() {
+        let root = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        let recovered = studio::tests::snapshot("unsaved text");
+        let mut invalid = serde_json::to_value(&recovered).unwrap();
+        invalid["drafts"][0]["canvas"] = Value::Null;
+        assert!(import_bundle(&root, &invalid.to_string()).await.is_err());
+        assert!(!root.0.exists());
+        let restored = import_bundle(&root, &serde_json::to_string(&recovered).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(
+            restored,
+            RestoreSummary {
+                drafts: 1,
+                ..Default::default()
+            }
+        );
+        assert_eq!(studio::read(&root).await.unwrap().state, Some(recovered));
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
+    }
 
     #[tokio::test]
     async fn round_trip_and_strip_credentials() {

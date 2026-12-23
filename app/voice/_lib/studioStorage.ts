@@ -168,6 +168,13 @@ export function createWebBackup(local: BackupLocal, store: WebBackupStore, withL
     },
     async importBundle(json: string): Promise<RestoreSummary> {
       const bundle: unknown = JSON.parse(json);
+      if (record(bundle) && !("format" in bundle) && "activeId" in bundle && "drafts" in bundle && "jobs" in bundle) {
+        const studio = parseStudio(JSON.stringify(withoutSecrets(bundle, true)));
+        return withLock(async () => {
+          restoreWebStudio(local, studio, local.getItem(STUDIO_KEY));
+          return { drafts: studio.drafts.length, samples: 0, corrections: 0, hasProfile: false, hasSettings: false };
+        });
+      }
       if (!record(bundle) || bundle.format !== FORMAT || bundle.version !== 1 || typeof bundle.payload !== "string") {
         throw new Error("Unsupported backup format or version.");
       }

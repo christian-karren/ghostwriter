@@ -214,3 +214,17 @@ test("web backup includes author-scoped profiles without exporting credentials",
   assert.equal((await createWebBackup(target, records, withLock).importBundle(backup)).hasProfile, true);
   assert.deepEqual(JSON.parse(target.getItem(author)!), profile);
 });
+
+test("Settings restore accepts a raw recovery export, even before IndexedDB is available", async () => {
+  const target = memoryLocal();
+  const state = draftLibrary();
+  const restore = createWebBackup(target, {
+    read: async () => { throw new Error("IndexedDB unavailable"); },
+    write: async () => { throw new Error("IndexedDB unavailable"); },
+  }, withLock);
+  await assert.rejects(restore.importBundle(JSON.stringify({ ...state, drafts: [] })), /could not be opened/);
+  assert.equal(target.length, 0);
+  const restored = await restore.importBundle(exportRecoveryJson(state));
+  assert.deepEqual(restored, { drafts: 2, samples: 0, corrections: 0, hasProfile: false, hasSettings: false });
+  assert.equal(verifyStudioCopy(state, (await createStudioStorage({ local: () => target, withLock }).load()).state), true);
+});
