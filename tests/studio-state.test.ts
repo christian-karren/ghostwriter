@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptSuggestion, conversationTitle, createOrResumeDraft, discardSuggestion, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+import { acceptSuggestion, conversationTitle, createOrResumeDraft, discardSuggestion, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, unsentBriefTitle, withStarter } from "../app/voice/_lib/studioState.ts";
 
 test("New draft recovers unsent notes and attachments without exposing placeholder rows", () => {
   let state = emptyStudio();
@@ -31,6 +31,32 @@ test("unsubmitted notes and attachments stay saved without creating library conv
   assert.deepEqual(restored, state);
   assert.equal(isConversation(restored.drafts[0]), false);
   assert.equal(isConversation(submitDraft(restored.drafts[0], "  ")), false);
+});
+
+test("every saved unsent brief remains recoverable across profiles and reloads", () => {
+  const earlier = { ...newDraft(), voiceId: "author:first", composer: "Earlier email\nfor the team", context: [{ id: "source", name: "plan.md", text: "Keep this source" }] };
+  const newer = { ...newDraft("blog"), voiceId: "author:second", composer: "Newer article notes" };
+  const attached = { ...newDraft(), context: [{ id: "file", name: "meeting.txt", text: "Attachment-only brief" }] };
+  const blank = { ...newDraft(), composer: " \n " };
+  const submitted = submitDraft(newDraft(), "An existing conversation");
+  const state = parseStudio(JSON.stringify({ version: 1, activeId: newer.id, drafts: [newer, blank, submitted, earlier, attached], jobs: [] }));
+  assert.equal(createOrResumeDraft(state).activeId, newer.id);
+  const recoverable = state.drafts.filter((draft) => unsentBriefTitle(draft) !== null);
+  assert.deepEqual(recoverable.map((draft) => draft.id), [newer.id, earlier.id, attached.id]);
+  assert.deepEqual(recoverable[1], earlier);
+  assert.deepEqual(recoverable[2], attached);
+  assert.equal(unsentBriefTitle(earlier), "Earlier email for the team");
+  assert.equal(unsentBriefTitle(attached), "meeting.txt");
+  assert.ok(recoverable.every((draft) => !isConversation(draft)));
+  assert.equal(unsentBriefTitle(blank), null);
+});
+
+test("submitting a recovered brief moves it out of unsent notes into conversations", () => {
+  const brief = { ...newDraft(), composer: "Write the launch email" };
+  const submitted = submitDraft(brief, brief.composer);
+  assert.equal(unsentBriefTitle(submitted), null);
+  assert.equal(isConversation(submitted), true);
+  assert.equal(conversationTitle(submitted), brief.composer);
 });
 
 test("submission names a conversation before a response and persists across failure/reload/retry", () => {

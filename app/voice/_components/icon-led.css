@@ -50,8 +50,12 @@
 .studio-restrained .studio-composer{overflow:visible;position:relative;background:#ffffffa3;border:1px solid #7a6c882f;border-radius:10px;box-shadow:0 10px 36px #4c34530a}
 .studio-restrained .studio-composer textarea{font-size:12px;padding:15px;min-height:105px;resize:vertical;max-height:260px;display:block}
 .studio-restrained .studio-composer textarea::placeholder{color:#8e859a;opacity:1}
-.studio-restrained .studio-composer>.studio-composer-bottom{padding:0 9px 10px;display:flex;justify-content:space-between;gap:6px}
+.studio-restrained .studio-composer>.studio-composer-bottom{position:relative;padding:0 9px 10px;display:flex;justify-content:space-between;gap:6px}
 .studio-composer-tools{display:flex;align-items:center;gap:4px;min-width:0}
+.studio-composer-scope{display:flex;align-items:center;flex-wrap:wrap;gap:2px 8px;min-width:0;font-size:11px;color:#65596e;margin-left:4px}
+.studio-context-toggle{border:0;border-radius:4px;background:transparent;color:#6d597c;text-align:left;padding:4px;text-decoration:underline;text-underline-offset:3px}
+.studio-context-toggle:hover,.studio-context-toggle[aria-expanded=true]{background:#f0eaf4}
+.studio-context-toggle:focus-visible,.studio-context-preview:focus-visible{outline:2px solid #83718f;outline-offset:2px}
 .studio-control-anchor{position:relative;display:flex;align-items:center}
 .studio-tool-divider{height:17px;width:1px;background:#3d2b4d20;margin:0 4px}
 .studio-restrained .studio-send{background:#332a3d;color:#fff;border-radius:8px;width:35px;min-width:35px;height:35px;padding:0}
@@ -63,6 +67,14 @@
 .studio-popover>button:hover,.studio-popover>a:hover{background:#f0eaf4}
 .studio-popover>button>span,.studio-popover>a>span{flex:1;min-width:0;overflow-wrap:anywhere}
 .studio-popover>a{border-top:1px solid #41304e12;border-radius:0;color:#83738e;font-size:11px;margin-top:5px}
+.studio-restrained .studio-context-preview{left:0;right:auto;width:min(390px,100%);max-height:min(300px,45dvh);padding:12px;font-size:11px;color:#65596e;overflow-wrap:anywhere}
+.studio-context-preview h3,.studio-context-preview h4{color:#403648;font-weight:600}
+.studio-context-preview section{border-top:1px solid #41304e12;margin-top:8px;padding-top:7px}
+.studio-context-preview details,.studio-context-preview section>p,.studio-context-preview ul{margin-top:4px}
+.studio-context-preview summary{cursor:pointer}
+.studio-context-preview section a{text-decoration:underline;text-underline-offset:3px}
+.studio-context-preview section p{white-space:pre-wrap}
+.studio-context-preview ul{list-style:disc;padding-left:16px}
 .studio-restrained .studio-canvas{margin:26px 21px 0 25px;overflow:visible;min-height:0}
 .studio-restrained .studio-document-header{border:0;padding:0;min-height:0}
 .studio-document-header:empty{display:none}
@@ -71,6 +83,15 @@
 .studio-restrained .studio-paper{padding:36px 38px 42px;font-size:16px;line-height:1.95;font-family:var(--font-sans),sans-serif}
 .studio-restrained .studio-document-footer{padding:13px 1px 0}
 .studio-restrained .studio-bottom-status{padding:8px 25px;min-height:28px}
+.studio-restrained .studio-bottom-status .studio-cancel{border:1px solid #62526d36;border-radius:5px;background:#ffffff94;padding:3px 9px;color:#5d4a6c;text-decoration:none}
+.studio-restrained .studio-bottom-status .studio-cancel:hover{background:#f0eaf4}
+.studio-revision-text ins{background:#dceee4;color:#234e3b;text-decoration:underline}
+.studio-revision-text del{background:#f2dfe5;color:#7a384d}
+.studio-revision-text [data-fact=true]{background:#f6e8ca;color:#5a421b;font-weight:600}
+.studio-revision-facts{font-size:11px;color:#654e29;margin-top:8px;overflow-wrap:anywhere}
+.studio-has-document .studio-composer-tools{flex-wrap:wrap}
+.studio-has-document .studio-composer-scope{flex-basis:100%}
+.studio-send{align-self:flex-start}
 .studio-is-new .studio-chat{width:min(896px,100%);margin:0;padding:126px 58px 40px;background:transparent;backdrop-filter:none;border:0;border-radius:0;overflow:visible;min-height:0}
 .studio-is-new .studio-chat-header{min-height:0}
 .studio-is-new .studio-composer-area{margin:0;padding:0}
@@ -142,6 +163,8 @@
   .studio-is-new .studio-chat{margin:0}
   .studio-restrained .studio-paper{padding:24px;font-size:15px}
   .studio-restrained .studio-popover{width:210px}
+  .studio-composer-tools{flex-wrap:wrap}
+  .studio-composer-scope{flex-basis:100%}
   .studio-profiles-main .profiles-page{padding:32px 20px}
 }
 @media(hover:none){.studio-draft-row .studio-draft-delete{opacity:1}}

@@ -1,17 +1,21 @@
 "use client";
 
 import Link from "next/link";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { isTauri, invoke } from "@tauri-apps/api/core";
 import { useStudio } from "../_components/StudioProvider";
 import { useData } from "../_lib/DataProvider";
 import { buildDraftRequest } from "../_lib/prompt";
-import { generateText } from "../_lib/openai";
+import { buildContextPreview } from "../_lib/contextPreview.mjs";
+import { draftAttachmentContext, draftExampleQuery } from "../_lib/draftContext.mjs";
+import { generateText, isAbortError } from "../_lib/openai";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { draftVoiceOptions } from "../_lib/profileLibrary.mjs";
+import { diffRevision } from "../_lib/revisionDiff.mjs";
+import { hydrateSamples } from "../_lib/storage";
 import { scrubForFormat } from "../_lib/styleGuard";
 import { acceptSuggestion, discardSuggestion, exportName, submitDraft } from "../_lib/studioState";
-import type { CanvasSelection, WritingFormat } from "../_lib/types";
+import type { CanvasSelection, Sample, WritingFormat } from "../_lib/types";
 import { countWords } from "../_lib/words";
 import { ComposerTools } from "../_components/ComposerTools";
 import { Icon, IconButton } from "../_components/Icon";
@@ -19,6 +23,7 @@ import { Icon, IconButton } from "../_components/Icon";
 const FORMATS: { id: WritingFormat; name: string }[] = [
   { id: "email", name: "Email" }, { id: "tweet", name: "Post / thread" }, { id: "blog", name: "Blog post" },
 ];
+const latestRequests = new WeakMap<ReturnType<typeof useStudio>["edit"], Map<string, AbortController>>();
 
 function download(text: string, filename: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
@@ -30,7 +35,7 @@ function download(text: string, filename: string) {
 export default function WritingStudio() {
   const { active: draft, state, edit, saveError, loadError, learningId, notice, finish, setMemoryOpen,
     retrySave, copyActiveDraft, exportRecovery, reloadStudio } = useStudio();
-  const { samples } = useData();
+  const { samples, corrections } = useData();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState("");
@@ -38,32 +43,79 @@ export default function WritingStudio() {
   const [selection, setSelection] = useState<{ start: number; end: number } | null>(null);
   const [focus, setFocus] = useState(false);
   const [blankId, setBlankId] = useState<string | null>(null);
+  const [progress, setProgress] = useState("");
+  const voiceId = draft?.voiceId;
+  const voiceSamples = useMemo(() => samples.filter((s) => (s.voiceId ?? "self") === voiceId), [samples, voiceId]);
+  const [previewSamples, setPreviewSamples] = useState<{ source: typeof voiceSamples; data: Sample[] | null }>();
   const canvas = useRef<HTMLTextAreaElement>(null);
   const composer = useRef<HTMLTextAreaElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
-  const requestInFlight = useRef(false);
+  const abortControllerRef = useRef<AbortController | null>(null);
+  const requestSeqRef = useRef(0);
   const uploadInFlight = useRef(false);
 
   useEffect(() => { setSelection(null); setError(""); setFeedback(""); setFocus(false); }, [draft?.id]);
   // New can resume the same unsent draft ID. Restore its empty composer on activation or clearing.
   useEffect(() => { if (!draft?.canvas.trim()) setFocus(false); }, [state, draft?.canvas]);
   useEffect(() => { transcript.current?.scrollTo({ top: transcript.current.scrollHeight, behavior: "smooth" }); }, [draft?.turns.length, busyId]);
+  useEffect(() => {
+    let stale = false;
+    void hydrateSamples(voiceSamples).then(
+      (data) => { if (!stale) setPreviewSamples({ source: voiceSamples, data }); },
+      () => { if (!stale) setPreviewSamples({ source: voiceSamples, data: null }); },
+    );
+    return () => { stale = true; };
+  }, [voiceSamples]);
+
+  const visibleSamples = previewSamples?.source === voiceSamples ? previewSamples.data : undefined;
+  const contextPreview = useMemo(() => {
+    if (!draft || !visibleSamples) return undefined;
+    const request = draft.composer.trim();
+    return buildContextPreview({ samples: visibleSamples, voiceId: draft.voiceId, format: draft.format,
+      query: draftExampleQuery(request, selection ? request : undefined, draftAttachmentContext(draft.context)),
+      attachments: draft.context, corrections });
+  }, [draft, visibleSamples, selection, corrections]);
+  const suggestion = draft?.suggestion;
+  const revisionDiff = useMemo(() => suggestion ? diffRevision(
+    suggestion.selection ? suggestion.base.slice(suggestion.selection.start, suggestion.selection.end) : suggestion.base,
+    suggestion.text,
+  ) : null, [suggestion]);
+
+  function cancelRequest() {
+    if (!abortControllerRef.current) return;
+    requestSeqRef.current++;
+    abortControllerRef.current.abort();
+    abortControllerRef.current = null;
+    setBusyId(null);
+    setFeedback("Canceled. Your text is unchanged.");
+  }
 
   async function requestDraft(instruction?: string) {
-    if (!draft || requestInFlight.current || uploading) return;
+    if (!draft || abortControllerRef.current || uploadInFlight.current) return;
     const request = (instruction ?? draft.composer).trim();
     if (!request) { composer.current?.focus(); return; }
     const snapshot = draft;
     const target: CanvasSelection | undefined = selection ? { ...selection, instruction: request } : undefined;
-    requestInFlight.current = true;
+    const controller = new AbortController();
+    const seq = ++requestSeqRef.current;
+    let requests = latestRequests.get(edit);
+    if (!requests) { requests = new Map(); latestRequests.set(edit, requests); }
+    const pending = requests;
+    pending.set(snapshot.id, controller);
+    const isCurrent = () => seq === requestSeqRef.current && !controller.signal.aborted && pending.get(snapshot.id) === controller;
+    abortControllerRef.current = controller;
+    const voiceName = draftVoiceOptions(samples, draft.voiceId).find((voice) => voice.id === draft.voiceId)?.name ?? "My voice";
+    setProgress(snapshot.canvas ? "Revising draft…" : `Writing in ${voiceName}…`);
     setBusyId(draft.id); setError(""); setFeedback("");
     edit(draft.id, (current) => submitDraft(current, request));
     try {
       const input = await buildDraftRequest({ voiceId: snapshot.voiceId, format: snapshot.format, request,
-        context: snapshot.context.map((c) => `# ${c.name}\n\n${c.text}`).join("\n\n"),
+        context: draftAttachmentContext(snapshot.context),
         history: snapshot.turns, canvas: snapshot.canvas, selection: target });
-      const result = await generateText({ ...input, operation: snapshot.canvas ? "rewrite" : "draft" });
+      if (!isCurrent()) return;
+      const result = await generateText({ ...input, operation: snapshot.canvas ? "rewrite" : "draft", signal: controller.signal });
+      if (!isCurrent()) return;
       const text = scrubForFormat(result.text, snapshot.format);
       if (!text.trim()) throw new Error("The model returned an empty draft. Your current text is unchanged; try again.");
       edit(snapshot.id, (current) => {
@@ -78,8 +130,12 @@ export default function WritingStudio() {
       setSelection(null);
       if (["MAX_TOKENS", "LENGTH"].includes(result.finishReason.toUpperCase())) setError("The model stopped at its length limit. Your draft was kept; ask it to continue.");
       else setFeedback(snapshot.canvas ? "Revision ready to review." : "");
-    } catch (error) { setError(error instanceof Error ? error.message : String(error)); }
-    finally { requestInFlight.current = false; setBusyId(null); }
+    } catch (error) {
+      if (isCurrent() && !isAbortError(error)) setError(error instanceof Error ? error.message : String(error));
+    } finally {
+      if (pending.get(snapshot.id) === controller) pending.delete(snapshot.id);
+      if (abortControllerRef.current === controller) { abortControllerRef.current = null; setBusyId(null); }
+    }
   }
 
   async function attach(files: FileList | File[]) {
@@ -145,12 +201,13 @@ export default function WritingStudio() {
   // before editing/revising, without changing the scope of an edited draft.
   const canClassifyArchive = draft.id.startsWith("archive-") && draft.turns.length === 1 &&
     draft.canvas === draft.baseline && draft.segments.length === 0 && !draft.suggestion;
-  const sampleCount = samples.filter((s) => (s.voiceId ?? "self") === draft.voiceId && (!s.format || s.format === draft.format)).length;
-  const voiceSampleCount = samples.filter((s) => (s.voiceId ?? "self") === draft.voiceId).length;
+  const noExamples = contextPreview?.examples.length === 0;
+  const voiceSampleCount = voiceSamples.length;
   const documentOpen = hasDraft || blankId === draft.id;
   const sourcesHref = `/voice/profiles?voice=${encodeURIComponent(draft.voiceId)}`;
   const voices = draftVoiceOptions(samples, draft.voiceId);
   const controls = <ComposerTools key={draft.id} voiceId={draft.voiceId} format={draft.format} voices={voices}
+    contextPreview={contextPreview} contextError={visibleSamples === null} sourcesHref={sourcesHref}
     voiceLocked={hasDraft} formatLocked={hasDraft && !canClassifyArchive} busy={!!busyId} uploading={uploading}
     onVoice={(voiceId) => edit(draft.id, (d) => ({ ...d, voiceId }))}
     onFormat={(format: WritingFormat) => edit(draft.id, (d) => ({ ...d, format }))} onAttach={() => upload.current?.click()}
@@ -183,9 +240,8 @@ export default function WritingStudio() {
           <span className="studio-overline">{turn.role === "user" ? "You" : "Ghostwriter"}</span>
           <p>{turn.content}</p>
         </div>)}
-        {busy && <p className="studio-drafting" role="status"><span className="studio-status-dot has-evidence" />Writing in your voice…</p>}
       </div></details>}
-      {documentOpen && !sampleCount && <Link className="studio-missing-sources" href={sourcesHref}>Add {FORMATS.find((f) => f.id === draft.format)?.name.toLowerCase()} samples</Link>}
+      {documentOpen && noExamples && <Link className="studio-missing-sources" href={sourcesHref}>Add {FORMATS.find((f) => f.id === draft.format)?.name.toLowerCase()} samples</Link>}
       <div className="studio-composer-area">
         {selection && <div className="studio-selection"><span>Revising selection · {countWords(selectedText)} words</span><button aria-label="Clear selection" onClick={() => setSelection(null)}>×</button></div>}
         {draft.context.length > 0 && <div className="studio-attachments">{draft.context.map((c) => <span key={c.id}>{c.name}<button aria-label={`Remove ${c.name}`} disabled={!!busyId || uploading}
@@ -201,7 +257,7 @@ export default function WritingStudio() {
         </form>
         <input ref={upload} className="sr-only" type="file" multiple accept=".pdf,.txt,.md,.markdown" onChange={(e) => { if (e.target.files) void attach(e.target.files); }} />
       </div>
-      {!documentOpen && !sampleCount && <div className="studio-brief-bottom"><Link href={sourcesHref}>Add writing to {voices.find((v) => v.id === draft.voiceId)?.name ?? "this voice"}</Link></div>}
+      {!documentOpen && noExamples && <div className="studio-brief-bottom"><Link href={sourcesHref}>Add writing to {voices.find((v) => v.id === draft.voiceId)?.name ?? "this voice"}</Link></div>}
     </section>
 
     {documentOpen && <section className="studio-canvas" aria-label="Editable draft canvas">
@@ -210,7 +266,13 @@ export default function WritingStudio() {
         {selection && <button className="studio-focus-toggle" disabled={!!busyId} onClick={() => void requestDraft("Tighten this passage, keeping my meaning and voice.")}>Tighten selection</button>}
       </header>
       {draft.suggestion && <div className="studio-revision" aria-label="Proposed revision"><div className="studio-section-heading"><strong>{draft.suggestion.selection ? "A revision to your selection" : "A proposed revision"}</strong><span>Your text is unchanged</span></div>
-        <p className="studio-revision-instruction">{draft.suggestion.instruction}</p><div className="studio-revision-text">{draft.suggestion.text}</div>
+        <p className="studio-revision-instruction">{draft.suggestion.instruction}</p>
+        <div className="studio-revision-text">{revisionDiff?.segments.map(({ kind, text, fact }, index) => {
+          if (kind === "same") return text;
+          const Mark = kind === "add" ? "ins" : "del";
+          return <Mark key={index} data-fact={fact ? "true" : undefined}>{text}</Mark>;
+        })}</div>
+        {!!revisionDiff?.changedFacts.length && <p className="studio-revision-facts">Changed details: {revisionDiff.changedFacts.join(", ")}</p>}
         {draft.canvas !== draft.suggestion.base && <p className="studio-error">You’ve edited since this request. Discard and ask again to preserve your latest text.</p>}
         <div className="studio-revision-actions"><button className="studio-button studio-button-primary" disabled={busy || draft.canvas !== draft.suggestion.base} onClick={() => {
           try { edit(draft.id, acceptSuggestion); setSelection(null); setFeedback("Revision applied."); }
@@ -229,8 +291,12 @@ export default function WritingStudio() {
         <button onClick={() => { setFocus(false); requestAnimationFrame(() => composer.current?.focus()); }}>Suggest edit</button>
       </footer>
     </section>}
-    <div className="studio-bottom-status" role="status" aria-live="polite">
-      {error ? <span className="studio-error" role="alert">{error}</span> : learningId ? <span>Learning from your edits…</span> : <span>{feedback || notice}</span>}
+    <div className="studio-bottom-status">
+      <span role="status" aria-live="polite">
+        {busyId ? <span className="studio-drafting"><span className="studio-status-dot has-evidence" />{progress}</span> :
+          error ? <span className="studio-error" role="alert">{error}</span> : <span>{feedback || (learningId ? "Learning from your edits…" : notice)}</span>}
+      </span>
+      {busyId && <button className="studio-cancel" type="button" onClick={cancelRequest}>Cancel</button>}
       {failed > 0 ? <button onClick={() => setMemoryOpen(true)}>{failed} learning {failed === 1 ? "retry" : "retries"} waiting</button> : notice && <Link href={`${sourcesHref}&tab=voice`}>View preferences</Link>}
     </div>
   </div>;

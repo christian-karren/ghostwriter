@@ -7,7 +7,7 @@ import { useMobileNav } from "./MobileNav";
 import { useStudio } from "./StudioProvider";
 import { useData } from "../_lib/DataProvider";
 import { listVoices, readGeneration } from "../_lib/storage";
-import { conversationTitle, isConversation, newDraft } from "../_lib/studioState";
+import { conversationTitle, isConversation, newDraft, unsentBriefTitle, type StudioDraft } from "../_lib/studioState";
 import { detectFormat } from "../_lib/sampleImport.mjs";
 import { Icon, IconButton } from "./Icon";
 
@@ -25,6 +25,10 @@ export function StudioSidebar() {
   const profiles = pathname?.startsWith("/voice/profiles");
   const [voices, setVoices] = useState([{ id: "self", name: "My voice" }]);
   const drafts = studio.state?.drafts.filter((d) => isConversation(d) && conversationTitle(d).toLowerCase().includes(search.toLowerCase())) ?? [];
+  const briefs = studio.state?.drafts.flatMap((draft) => {
+    const title = unsentBriefTitle(draft);
+    return title && title.toLowerCase().includes(search.toLowerCase()) ? [{ draft, title }] : [];
+  }) ?? [];
   useEffect(() => { setSearch(""); }, [profiles]);
   useEffect(() => {
     let current = true;
@@ -35,6 +39,16 @@ export function StudioSidebar() {
 
   function openDraft(id: string) {
     studio.select(id); closeHistory(); router.push("/voice/generate");
+  }
+
+  function draftRow(draft: StudioDraft, title: string) {
+    const active = writing && draft.id === studio.active?.id;
+    return <div key={draft.id} className="studio-draft-row"><button onClick={() => openDraft(draft.id)} aria-current={active ? "page" : undefined}
+      className={`studio-draft-link ${active ? "is-active" : ""}`}>
+      <Icon name={draft.format} size={17} /><span className="studio-draft-title">{title}</span>{draft.done && <Icon name="check" size={14} />}
+    </button><IconButton className="studio-draft-delete" icon="trash" label={`Delete ${title}`} onClick={() => {
+      if (window.confirm(`Delete “${title}” from this device? Copy or export anything you want to keep first. Learned voice guidance stays in memory.`)) studio.remove(draft.id);
+    }} /></div>;
   }
 
   async function restore(id: string) {
@@ -71,14 +85,11 @@ export function StudioSidebar() {
             <span><strong>{v.name}</strong></span>
           </Link>)}
         </> : <>
-        {drafts.map((d) =>
-          <div key={d.id} className="studio-draft-row"><button onClick={() => openDraft(d.id)} aria-current={writing && d.id === studio.active?.id ? "page" : undefined}
-            className={`studio-draft-link ${writing && d.id === studio.active?.id ? "is-active" : ""}`}>
-            <Icon name={d.format} size={17} /><span className="studio-draft-title">{conversationTitle(d)}</span>{d.done && <Icon name="check" size={14} />}
-          </button><IconButton className="studio-draft-delete" icon="trash" label={`Delete ${conversationTitle(d)}`} onClick={() => {
-            if (window.confirm(`Delete “${conversationTitle(d)}” from this device? Copy or export anything you want to keep first. Learned voice guidance stays in memory.`)) studio.remove(d.id);
-          }} /></div>)}
-        {search && !drafts.length && <p className="studio-library-empty">No drafts found.</p>}
+        {drafts.map((draft) => draftRow(draft, conversationTitle(draft)))}
+        {briefs.length > 0 && <details className="studio-archive"><summary>Unsent notes <span>{briefs.length}</span></summary>
+          {briefs.map(({ draft, title }) => draftRow(draft, title))}
+        </details>}
+        {search && !drafts.length && !briefs.length && <p className="studio-library-empty">No drafts found.</p>}
         {generations.length > 0 && <details className="studio-archive"><summary>Earlier drafts <span>{generations.length}</span></summary>
           {generations.filter((g) => g.request.toLowerCase().includes(search.toLowerCase())).map((g) =>
             <button key={g.id} className="studio-draft-link" onClick={() => void restore(g.id)}>{g.request.slice(0, 65)}</button>)}
