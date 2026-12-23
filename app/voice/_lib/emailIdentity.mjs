@@ -81,8 +81,25 @@ function preferred(values) {
   return [...counts].sort((a, b) => b[1] - a[1])[0];
 }
 
-/** @param {{voiceId?: string, format?: string, kind?: string, content: string}[]} samples @param {string} voiceId */
-export function inferEmailIdentity(samples, voiceId) {
+/** @param {string[]} lessons @param {string} sampleClose */
+function rememberedClosing(lessons, sampleClose) {
+  const rule = /^(sign off|avoid signing off) with (?:“([^”\r\n]+)”|"([^"\r\n]+)")(?: instead of (?:“[^”\r\n]+”|"[^"\r\n]+"))?\.?$/i;
+  const comparable = (/** @type {string} */ text) => text.replace(/[,!]$/, "").toLowerCase();
+  const avoided = new Set();
+  for (const lesson of lessons) {
+    const match = rule.exec(lesson.trim());
+    if (!match) continue;
+    const value = (match[2] ?? match[3]).trim();
+    if (!CLOSE.test(value)) continue;
+    const key = comparable(value);
+    if (match[1].toLowerCase() === "avoid signing off") avoided.add(key);
+    else if (!avoided.has(key)) return value;
+  }
+  return avoided.has(comparable(sampleClose)) ? "" : sampleClose;
+}
+
+/** @param {{voiceId?: string, format?: string, kind?: string, content: string}[]} samples @param {string} voiceId @param {string[]} [lessons] */
+export function inferEmailIdentity(samples, voiceId, lessons = []) {
   const own = [...new Set(samples.filter((s) => (s.voiceId ?? "self") === voiceId &&
     (s.format === "email" || (!s.format && s.kind === "sent"))).map((s) => s.content.trim()).filter(Boolean))];
   const greetings = own.flatMap((text) => {
@@ -101,7 +118,8 @@ export function inferEmailIdentity(samples, voiceId) {
   const matchingName = preferred(endings.filter(({ name }) => name).map(({ name }) => name));
   const name = matchingName && (matchingName[1] >= 2 || endings.some((entry) => entry.name === matchingName[0] && entry.close))
     ? matchingName[0] : "";
-  const close = preferred(endings.filter((entry) => entry.name === name).map((entry) => entry.close))?.[0] ?? "";
+  const sampleClose = preferred(endings.filter((entry) => entry.name === name).map((entry) => entry.close))?.[0] ?? "";
+  const close = voiceId === "self" ? rememberedClosing(lessons, sampleClose) : sampleClose;
   return { greeting, signature: [close, name].filter(Boolean).join("\n"), closing: close, sender: name };
 }
 
