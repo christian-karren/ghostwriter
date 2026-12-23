@@ -1,5 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
-import { emptyStudio, exportRecoveryJson, parseStudio, STUDIO_KEY, verifyStudioCopy, type StudioState } from "./studioState.ts";
+import { emptyStudio, exportRecoveryJson, normalizeStudioTitles, parseStudio, STUDIO_KEY, verifyStudioCopy, type StudioState } from "./studioState.ts";
 
 type StudioSnapshot = { state: StudioState | null; revision: number; recoveredFromLastGood: boolean };
 type Migration = { verified: boolean; revision: number; draftCount: number };
@@ -99,8 +99,9 @@ export function createStudioStorage({ native, local, withLock = browserLock }: {
       return { ...snapshot, state: snapshot.state ?? emptyStudio() };
     },
     write(state: StudioState, expectedRevision: number): Promise<number> {
-      return native ? native<number>("write_studio", { state, expectedRevision }) :
-        withLock(async () => saveWeb(local(), state, expectedRevision));
+      const snapshot = normalizeStudioTitles(state);
+      return native ? native<number>("write_studio", { state: snapshot, expectedRevision }) :
+        withLock(async () => saveWeb(local(), snapshot, expectedRevision));
     },
   };
 }

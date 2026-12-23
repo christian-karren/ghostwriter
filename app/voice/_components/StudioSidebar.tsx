@@ -7,7 +7,7 @@ import { useMobileNav } from "./MobileNav";
 import { useStudio } from "./StudioProvider";
 import { useData } from "../_lib/DataProvider";
 import { listVoices, readGeneration } from "../_lib/storage";
-import { conversationTitle, isConversation, newDraft, unsentBriefTitle, type StudioDraft } from "../_lib/studioState";
+import { conversationTitle, isConversation, newDraft, titleFrom, unsentBriefTitle, type StudioDraft } from "../_lib/studioState";
 import { detectFormat } from "../_lib/sampleImport.mjs";
 import { Icon, IconButton } from "./Icon";
 
@@ -57,7 +57,7 @@ export function StudioSidebar() {
       studio.change((s) => {
         const existing = s.drafts.find((d) => d.id === `archive-${id}`);
         if (existing) return { ...s, activeId: existing.id };
-        const draft = { ...newDraft(detectFormat(old.finalText)), id: `archive-${id}`, title: old.request.slice(0, 65),
+        const draft = { ...newDraft(detectFormat(old.finalText)), id: `archive-${id}`, title: titleFrom(old.request),
           canvas: old.finalText, baseline: old.finalText, turns: [{ role: "user" as const, content: old.request }],
           context: old.source ? [{ id: "archive", name: "Original context", text: old.source }] : [] };
         return { ...s, activeId: draft.id, drafts: [draft, ...s.drafts] };
@@ -92,7 +92,7 @@ export function StudioSidebar() {
         {search && !drafts.length && !briefs.length && <p className="studio-library-empty">No drafts found.</p>}
         {generations.length > 0 && <details className="studio-archive"><summary>Earlier drafts <span>{generations.length}</span></summary>
           {generations.filter((g) => g.request.toLowerCase().includes(search.toLowerCase())).map((g) =>
-            <button key={g.id} className="studio-draft-link" onClick={() => void restore(g.id)}>{g.request.slice(0, 65)}</button>)}
+            <button key={g.id} className="studio-draft-link" onClick={() => void restore(g.id)}>{titleFrom(g.request)}</button>)}
         </details>}</>}
         {error && <p role="alert" className="studio-error">{error}</p>}
       </div>
