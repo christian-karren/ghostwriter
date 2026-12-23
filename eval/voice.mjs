@@ -16,8 +16,12 @@ const excerpt = (text, maximum) => text.trim().split(/\s+/).slice(0, maximum).jo
 const clean = (text) => text.trim().replace(/^#{1,6}[^\n]*\n+/m, "").replace(/\[([^\]]+)\]\([^)]+\)/g, "$1").trim();
 
 const args = process.argv.slice(2);
+const dryRun = args.includes("--dry-run");
+if (!dryRun && !args.includes("--allow-paid")) {
+  throw new Error("Pass --dry-run to validate the manifest or --allow-paid to opt in to paid evaluation.");
+}
 const manifestPath = args.find((arg) => !arg.startsWith("--"));
-if (!manifestPath) throw new Error("Usage: node eval/voice.mjs <manifest.json> [--dry-run]");
+if (!manifestPath) throw new Error("Usage: node eval/voice.mjs <manifest.json> (--dry-run | --allow-paid)");
 const path = resolve(manifestPath);
 const manifest = JSON.parse(readFileSync(path, "utf8"));
 const { voiceId, samples, cases } = manifest;
@@ -32,7 +36,7 @@ for (const item of cases) {
   }
 }
 console.log(`${voiceId}: ${samples.length} training pieces; ${cases.length} held-out cases`);
-if (args.includes("--dry-run")) process.exit(0);
+if (dryRun) process.exit(0);
 
 const key = process.env.OPENAI_API_KEY;
 if (!key) throw new Error("Set OPENAI_API_KEY before running a paid evaluation.");
