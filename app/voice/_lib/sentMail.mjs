@@ -40,6 +40,7 @@ export function stripSentBody(body, fromMbox = false) {
     const attributionLines = /^\s*On\s/i.test(line) && (/\bwrote:\s*$/i.test(line) ? [1] : [2, 3]).find((length) => {
       const parts = lines.slice(i, i + length);
       if (parts.length !== length || parts.some((part) => !part.trim() || /^\s*>/.test(part))) return false;
+      if (parts.slice(1).some((part) => /^\s*On\s/i.test(part))) return false;
       const attribution = parts.join(" ");
       return isReplyAttribution(attribution);
     });

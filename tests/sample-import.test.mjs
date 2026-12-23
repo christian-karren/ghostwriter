@@ -65,6 +65,13 @@ test("strips forwarded threads and mobile signatures without dropping inline ans
   }
 });
 
+test("an authored On line is not part of the reply attribution that follows it", () => {
+  for (const attribution of ["On Dec 1, Pat wrote:", "On Dec 1, Pat\nwrote:"]) {
+    assert.equal(stripSentBody(`On Tuesday we should ship.\n${attribution}\n> The old plan.\nI can send it.`),
+      "On Tuesday we should ship.\nI can send it.");
+  }
+});
+
 test("HTML mail drops nested quote and signature markup but keeps an inline answer", async () => {
   const source = 'From: me@example.test\nContent-Type: text/html\n\n<div>My note &amp; plan.</div>' +
     '<div class="gmail_quote"><div>Someone else wrote</div><blockquote>Old thread</blockquote></div>' +
