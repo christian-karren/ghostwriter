@@ -36,15 +36,45 @@ test("global reservations survive a restart and block future spend", (t) => {
 test("budget readiness checks exact daily and lifetime thresholds without reserving", () => {
   let utc = Date.UTC(2025, 0, 1);
   const rates = { input: 1, output: 1 };
-  const budget = createBudget({ dailyRequests: 3, dailyTokens: 10, maxSpend: 20 / 1e6, rates, now: () => utc });
+  const usage = { input: 130, output: 1 };
+  const budget = createBudget({ dailyRequests: 3, dailyTokens: 131, maxSpend: 262 / 1e6, rates, now: () => utc });
   assert.deepEqual(budget.check(["device"]), { ok: true });
-  assert.ok(budget.reserve(["device"], { input: 10, output: 0 }).settle);
+  assert.ok(budget.reserve(["device"], usage).settle);
   assert.equal(budget.check(["device"]).code, "quota_exhausted");
   assert.deepEqual(budget.check(["other"]), { ok: true });
   utc += 86_400_000;
   assert.deepEqual(budget.check(["device"]), { ok: true });
-  assert.ok(budget.reserve(["device"], { input: 10, output: 0 }).settle);
+  assert.ok(budget.reserve(["device"], usage).settle);
   assert.equal(budget.check(["other"]).code, "service_quota_exhausted");
+});
+
+test("local health returns 429 when positive spend or tokens cannot cover the smallest draft", async (t) => {
+  for (const [code, dailyTokens, maxSpend] of [
+    ["quota_exhausted", 131, 1],
+    ["service_quota_exhausted", 1000, 131 / 1e6],
+  ]) {
+    const budget = createBudget({ dailyRequests: 3, dailyTokens, maxSpend, rates: { input: 1, output: 1 } });
+    let calls = 0;
+    const generate = async () => {
+      calls++;
+      return { text: "Synthetic draft.", usage: { input: 1, output: 1 } };
+    };
+    const proxy = createProxy({ budget, generate, log: () => {} });
+    proxy.listen(0, "127.0.0.1");
+    t.after(() => proxy.close());
+    await once(proxy, "listening");
+    const url = `http://127.0.0.1:${proxy.address().port}`;
+    assert.equal((await fetch(`${url}/health`)).status, 200);
+    const draft = await fetch(`${url}/draft`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ systemPrompt: "x", userPrompt: "x", maxOutputTokens: 1 }),
+    });
+    assert.equal(draft.status, 200);
+    const capped = await fetch(`${url}/health`);
+    assert.equal(capped.status, 429);
+    assert.equal((await capped.json()).code, code);
+    assert.equal(calls, 1);
+  }
 });
 
 test("local health reports readiness without generation or quota writes", async (t) => {

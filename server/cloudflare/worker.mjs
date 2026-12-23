@@ -64,6 +64,8 @@ export function estimate(input) {
     sum + encoder.encode(turn.content).length + 32, 0) ?? encoder.encode(input.userPrompt).length), output: input.maxOutputTokens };
 }
 
+const MIN_USAGE = estimate({ systemPrompt: "x", userPrompt: "x", maxOutputTokens: 1 });
+
 async function hash(text) {
   const bytes = await crypto.subtle.digest("SHA-256", encoder.encode(text));
   return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
@@ -85,12 +87,14 @@ export class QuotaLedger {
     const data = await this.storage.get(["spent", ...keys]);
     const spent = data.get("spent") ?? 0;
     if (!Number.isSafeInteger(spent) || spent < 0) throw new Error("Invalid ledger.");
-    if (spent >= config.spend) return { ok: false, ...SPEND_EXHAUSTED };
+    if (spent + cost(MIN_USAGE) > config.spend) return { ok: false, ...SPEND_EXHAUSTED };
     for (const key of keys) {
       const count = data.get(key) ?? { requests: 0, tokens: 0 };
       const ip = key.includes(":ip:");
-      if (count.requests >= (ip ? config.ipRequests : config.requests) ||
-        count.tokens >= (ip ? config.ipTokens : config.tokens)) return { ok: false, ...DAILY_EXHAUSTED };
+      if (count.requests + 1 > (ip ? config.ipRequests : config.requests) ||
+        count.tokens + MIN_USAGE.input + MIN_USAGE.output > (ip ? config.ipTokens : config.tokens)) {
+        return { ok: false, ...DAILY_EXHAUSTED };
+      }
     }
     return { ok: true };
   }

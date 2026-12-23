@@ -17,6 +17,8 @@ export function estimateUsage(request) {
   };
 }
 
+const MIN_USAGE = estimateUsage({ systemPrompt: "x", userPrompt: "x", maxOutputTokens: 1 });
+
 export function createBudget({ dailyRequests, dailyTokens, maxSpend, rates, path, now = Date.now }) {
   let state = { spent: 0, day: "", users: {} };
   if (path) {
@@ -39,11 +41,12 @@ export function createBudget({ dailyRequests, dailyTokens, maxSpend, rates, path
   }
 
   function check(identities) {
-    if (state.spent >= maxSpend) return { ok: false, ...SPEND_EXHAUSTED };
+    if (state.spent + tokenCost(MIN_USAGE, rates) > maxSpend) return { ok: false, ...SPEND_EXHAUSTED };
     const day = new Date(now()).toISOString().slice(0, 10);
-    if (day === state.day && identities.some((key) => {
-      const count = state.users[key];
-      return count && (count.requests >= dailyRequests || count.tokens >= dailyTokens);
+    const users = day === state.day ? state.users : {};
+    if (identities.some((key) => {
+      const count = users[key] ?? { requests: 0, tokens: 0 };
+      return count.requests + 1 > dailyRequests || count.tokens + MIN_USAGE.input + MIN_USAGE.output > dailyTokens;
     })) return { ok: false, ...DAILY_EXHAUSTED };
     return { ok: true };
   }

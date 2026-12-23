@@ -183,15 +183,36 @@ test("Worker health is a read-only CORS route and follows IP quota and configura
 });
 
 test("Worker quota checks exact token and spend thresholds across a UTC reset", async () => {
-  const s = setup({ GW_DAILY_TOKENS: "10", GW_MAX_SPEND_USD: "0.000008" });
+  const usage = { input: 130, output: 1 };
+  const s = setup({ GW_DAILY_TOKENS: "131", GW_MAX_SPEND_USD: "0.0001072" });
   const before = Date.UTC(2026, 11, 15);
   assert.deepEqual(await s.ledger.check(["device:a"], before), { ok: true });
-  assert.ok((await s.ledger.reserve(["device:a"], { input: 10, output: 0 }, before)).id);
+  assert.ok((await s.ledger.reserve(["device:a"], usage, before)).id);
   assert.equal((await s.ledger.check(["device:a"], before)).code, "quota_exhausted");
   const next = before + 86_400_000;
   assert.deepEqual(await s.ledger.check(["device:a"], next), { ok: true });
-  assert.ok((await s.ledger.reserve(["device:a"], { input: 10, output: 0 }, next)).id);
+  assert.ok((await s.ledger.reserve(["device:a"], usage, next)).id);
   assert.equal((await s.ledger.check(["device:b"], next)).code, "service_quota_exhausted");
+});
+
+test("Worker health returns 429 when positive spend or tokens cannot cover the smallest draft", async () => {
+  for (const [code, quota] of [
+    ["quota_exhausted", { GW_DAILY_TOKENS: "131" }],
+    ["quota_exhausted", { GW_IP_DAILY_TOKENS: "131" }],
+    ["service_quota_exhausted", { GW_MAX_SPEND_USD: "0.0000536" }],
+  ]) {
+    const s = setup(quota);
+    const env = { ...s.bindings, LEDGER: { idFromName: (name) => name, get: () => s.ledger } };
+    const health = () => worker.fetch(new Request("https://proxy.example/health", {
+      headers: { "CF-Connecting-IP": "192.0.2.1", "X-Ghostwriter-Device": device },
+    }), env);
+    assert.equal((await health()).status, 200);
+    assert.equal((await s.ledger.fetch(request("draft", { systemPrompt: "x", userPrompt: "x", maxOutputTokens: 1 }))).status, 200);
+    const capped = await health();
+    assert.equal(capped.status, 429);
+    assert.equal((await capped.json()).code, code);
+    assert.equal(s.calls.length, 1);
+  }
 });
 
 test("reservations use UTF-8 byte upper bounds and invalid limits fail closed", () => {
