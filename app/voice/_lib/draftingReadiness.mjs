@@ -40,7 +40,8 @@ export function classifyDraftingError(input) {
   else if (status === 429 || /daily (?:Ghostwriter|drafting) limit|OpenAI spend limit|quota (?:exhausted|has been reached)/i.test(message)) kind = "quota_exhausted";
   else if (/drafting service is not configured|invalid Ghostwriter proxy URL|proxy URL must use HTTPS/i.test(message)) kind = "unconfigured";
   else if (status === 401 || status === 403 || /OpenAI rejected your API key/i.test(message)) kind = "auth_error";
-  else if (status === 400 || status === 413 || status === 415 || /invalid generation (?:parameters|operation)|request is too large/i.test(message)) kind = "invalid_request";
+  else if (status === 400 || status === 413 || status === 415 ||
+    /invalid generation (?:parameters|operation)|request is too large|larger than your Ghostwriter token allowance|exceeds Ghostwriter/i.test(message)) kind = "invalid_request";
   else if (status === 408 || (status !== null && status >= 500 && status <= 599) ||
     /could not (?:reach|read response from) the Ghostwriter proxy|did not return a draft|temporarily (?:unreachable|unavailable)|could not complete this request\. Please try again|failed to fetch|networkerror|load failed/i.test(message)) kind = "temporary_outage";
   return { kind, retryable: kind === "temporary_outage" || data.retryable === true, code, message };

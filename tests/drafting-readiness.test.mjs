@@ -26,6 +26,15 @@ test("drafting error classification preserves messages and distinguishes structu
   });
 });
 
+test("desktop string-only token allowance rejections are not retryable", () => {
+  for (const message of [
+    "This request is larger than your Ghostwriter token allowance. Shorten the context or use fewer writing samples.",
+    "This request exceeds Ghostwriter’s 256 KiB limit.",
+  ]) {
+    assert.deepEqual(classifyDraftingError(message), { kind: "invalid_request", retryable: false, code: null, message });
+  }
+});
+
 test("proxy URL validation allows HTTPS and loopback HTTP, but not credentials, queries or fragments", () => {
   assert.equal(validatedProxyUrl(" https://example.test/base/// ", "health"), "https://example.test/base/health");
   for (const base of ["http://localhost:8787", "http://[::1]:8787", "http://127.0.0.2:8787"]) {
