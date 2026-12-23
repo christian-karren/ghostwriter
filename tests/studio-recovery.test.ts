@@ -181,3 +181,22 @@ test("restoring corrections replaces matching IDs and keeps newer unmatched corr
     { id: "shared", rewrite: "Backed up" }, { id: "new", rewrite: "Keep me" }, { id: "old", rewrite: "Restored" },
   ]);
 });
+
+test("a verified backup can replace corrupt studio bytes without accepting stale editor revisions", async () => {
+  const source = memoryLocal();
+  const target = memoryLocal();
+  const records = memoryRecords({ samples: [], generations: [] });
+  const state = draftLibrary();
+  source.setItem(key, exportRecoveryJson(state));
+  const backup = await createWebBackup(source, records, withLock).exportBundle();
+  const restore = createWebBackup(target, records, withLock);
+  const storage = createStudioStorage({ local: () => target, withLock });
+  target.setItem(key, '{"revision":4,"drafts":null}');
+  await assert.rejects(storage.load(), /could not be opened/);
+  await restore.importBundle(backup);
+  assert.equal((await storage.load()).revision, 5);
+  await assert.rejects(storage.write(state, 4), /CONFLICT/);
+  target.setItem(key, '{"revision":4,"drafts":');
+  await restore.importBundle(backup);
+  assert.equal(verifyStudioCopy(state, (await storage.load()).state), true);
+});

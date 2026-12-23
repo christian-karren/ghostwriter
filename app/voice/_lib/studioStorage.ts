@@ -29,14 +29,25 @@ function webSnapshot(raw: string | null): StudioSnapshot {
   return { state, revision, recoveredFromLastGood: false };
 }
 
-function saveWeb(local: Local, state: StudioState, expectedRevision?: number) {
+function saveWeb(local: Local, state: StudioState, expectedRevision: number) {
   const { revision } = webSnapshot(local.getItem(STUDIO_KEY));
-  if (expectedRevision !== undefined && revision !== expectedRevision) {
+  if (revision !== expectedRevision) {
     throw new Error("CONFLICT: Studio changed in another window. Copy or export this draft before reloading.");
   }
   if (!Number.isSafeInteger(revision + 1)) throw new Error("Studio revision overflow.");
   local.setItem(STUDIO_KEY, JSON.stringify({ ...state, revision: revision + 1 }));
   return revision + 1;
+}
+
+function restoreWebStudio(local: Local, state: StudioState, before: string | null) {
+  let revision = before === null ? 0 : Date.now();
+  try {
+    const previous: unknown = JSON.parse(before ?? "null");
+    if (record(previous) && typeof previous.revision === "number" && previous.revision >= 0 && Number.isSafeInteger(previous.revision + 1)) {
+      revision = previous.revision;
+    }
+  } catch { /* Invalid old bytes must not prevent an explicit restore. */ }
+  local.setItem(STUDIO_KEY, JSON.stringify({ ...state, revision: revision + 1 }));
 }
 
 export function createStudioStorage({ native, local, withLock = browserLock }: {
@@ -196,7 +207,7 @@ export function createWebBackup(local: BackupLocal, store: WebBackupStore, withL
             written.push(key);
           }
           if (studio) {
-            saveWeb(local, studio);
+            restoreWebStudio(local, studio, before.get(STUDIO_KEY) ?? null);
             written.push(STUDIO_KEY);
           }
           await store.write({ samples, generations });
