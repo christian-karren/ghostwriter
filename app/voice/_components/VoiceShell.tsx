@@ -12,6 +12,7 @@ import { StudioSidebar } from "./StudioSidebar";
 import { MemoryDrawer } from "./MemoryDrawer";
 import "./studio.css";
 import "./restrained.css";
+import "./icon-led.css";
 
 export function VoiceShell({ children }: { children: ReactNode }) {
   const pathname = usePathname();

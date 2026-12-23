@@ -1,6 +1,61 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptSuggestion, discardSuggestion, emptyStudio, exportName, finishDraft, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+import { acceptSuggestion, conversationTitle, createOrResumeDraft, discardSuggestion, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+
+test("New draft recovers unsent notes and attachments without exposing placeholder rows", () => {
+  let state = emptyStudio();
+  const pending = state.drafts[0];
+  pending.composer = "Notes I haven't sent";
+  pending.context = [{ id: "note", name: "note.txt", text: "Keep this" }];
+  state = createOrResumeDraft(state);
+  assert.equal(state.activeId, pending.id);
+  assert.equal(state.drafts.length, 1);
+  const submitted = submitDraft(newDraft(), "An existing conversation");
+  const unused = newDraft();
+  state = parseStudio(JSON.stringify({ ...state, activeId: submitted.id, drafts: [submitted, unused, pending] }));
+  const recovered = createOrResumeDraft(state);
+  assert.equal(recovered.activeId, pending.id);
+  assert.deepEqual(recovered.drafts.find((draft) => draft.id === pending.id), pending);
+  assert.equal(isConversation(pending), false);
+  state = { ...recovered, drafts: [submitted] };
+  const fresh = createOrResumeDraft(state);
+  assert.notEqual(fresh.activeId, submitted.id);
+  assert.equal(fresh.drafts.length, 2);
+});
+
+test("unsubmitted notes and attachments stay saved without creating library conversations", () => {
+  const state = emptyStudio();
+  state.drafts[0].composer = "Notes for an email";
+  state.drafts[0].context = [{ id: "notes", name: "notes.md", text: "Meeting notes" }];
+  const restored = parseStudio(JSON.stringify(state));
+  assert.deepEqual(restored, state);
+  assert.equal(isConversation(restored.drafts[0]), false);
+  assert.equal(isConversation(submitDraft(restored.drafts[0], "  ")), false);
+});
+
+test("submission names a conversation before a response and persists across failure/reload/retry", () => {
+  const state = emptyStudio();
+  const draft = submitDraft(state.drafts[0], "  Write an email\nabout tomorrow's meeting  ");
+  assert.equal(isConversation(draft), true);
+  assert.equal(draft.canvas, "");
+  assert.deepEqual(draft.turns, []);
+  assert.equal(conversationTitle(draft), "Write an email about tomorrow's meeting");
+  const restored = parseStudio(JSON.stringify({ ...state, drafts: [draft] })).drafts[0];
+  const retried = submitDraft(restored, "Try a warmer version");
+  assert.equal(retried.submittedAt, draft.submittedAt);
+  assert.equal(conversationTitle(retried), conversationTitle(draft));
+});
+
+test("legacy generated and manual drafts remain discoverable without placeholder titles", () => {
+  const draft = newDraft();
+  const generated = { ...draft, turns: [{ role: "user" as const, content: "A note for the team" }] };
+  assert.equal(isConversation(generated), true);
+  assert.equal(conversationTitle(generated), "A note for the team");
+  const manual = { ...draft, canvas: "My saved writing\nwith more text" };
+  assert.equal(isConversation(manual), true);
+  assert.equal(conversationTitle(manual), "My saved writing with more text");
+  assert.equal(conversationTitle({ ...manual, title: "My custom title" }), "My custom title");
+});
 
 test("deleting a draft frees its stored text and jobs without losing another draft", () => {
   let state = emptyStudio();

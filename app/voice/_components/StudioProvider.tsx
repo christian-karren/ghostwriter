@@ -3,7 +3,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { recordCorrection, shouldLearnFromEdit } from "../_lib/corrections";
 import { useData } from "../_lib/DataProvider";
-import { finishDraft, newDraft, parseStudio, removeDraft, STUDIO_KEY, type StudioDraft, type StudioState } from "../_lib/studioState";
+import { createOrResumeDraft, finishDraft, parseStudio, removeDraft, STUDIO_KEY, type StudioDraft, type StudioState } from "../_lib/studioState";
 
 type StudioContext = {
   state: StudioState | null;
@@ -107,7 +107,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [change]);
 
   const create = useCallback(() => {
-    change((s) => { const draft = newDraft(); return { ...s, activeId: draft.id, drafts: [draft, ...s.drafts] }; });
+    change(createOrResumeDraft);
   }, [change]);
 
   return <Context.Provider value={{ state, active: state?.drafts.find((d) => d.id === state.activeId) ?? null,

@@ -22,6 +22,7 @@ export type StudioDraft = {
   composer: string;
   updatedAt: number;
   done: boolean;
+  submittedAt?: number;
   suggestion?: DraftSuggestion;
 };
 type LearnJob = EditPair & {
@@ -52,6 +53,36 @@ export function newDraft(format: WritingFormat = "email"): StudioDraft {
 export function emptyStudio(): StudioState {
   const draft = newDraft();
   return { version: 1, activeId: draft.id, drafts: [draft], jobs: [] };
+}
+
+/** Unsent notes stay saved without becoming placeholder conversations. */
+export function isConversation(draft: StudioDraft): boolean {
+  return draft.submittedAt !== undefined || draft.turns.length > 0 || !!draft.canvas.trim();
+}
+
+/** New opens the saved composer before allocating another hidden draft. */
+export function createOrResumeDraft(state: StudioState): StudioState {
+  const unsent = state.drafts.filter((draft) => !isConversation(draft));
+  const pending = unsent.find((draft) => draft.composer.trim() || draft.context.length) ?? unsent[0];
+  if (pending) return { ...state, activeId: pending.id };
+  const draft = newDraft();
+  return { ...state, activeId: draft.id, drafts: [draft, ...state.drafts] };
+}
+
+export function conversationTitle(draft: StudioDraft): string {
+  const title = draft.title.trim();
+  if (title && title !== "Untitled draft") return title;
+  const text = draft.turns.find((turn) => turn.role === "user")?.content || draft.canvas;
+  return text.replace(/\s+/g, " ").trim().slice(0, 65) || "Saved writing";
+}
+
+/** Persist the name at submission, even if generation is slow or fails. */
+export function submitDraft(draft: StudioDraft, request: string): StudioDraft {
+  if (!request.trim()) return draft;
+  const now = Date.now();
+  return { ...draft, submittedAt: draft.submittedAt ?? now, updatedAt: now,
+    title: !draft.title.trim() || draft.title === "Untitled draft"
+      ? request.replace(/\s+/g, " ").trim().slice(0, 65) : draft.title };
 }
 
 export const STUDIO_STARTERS: { format: WritingFormat; instruction: string }[] = [
@@ -107,6 +138,7 @@ export function parseStudio(raw: string | null): StudioState {
         typeof d.voiceId === "string" && typeof d.canvas === "string" &&
         typeof d.baseline === "string" && typeof d.composer === "string" &&
         typeof d.updatedAt === "number" && Number.isFinite(d.updatedAt) && typeof d.done === "boolean" &&
+        (d.submittedAt === undefined || (typeof d.submittedAt === "number" && Number.isFinite(d.submittedAt))) &&
         Array.isArray(d.segments) && d.segments.every(isPair) &&
         Array.isArray(d.context) && d.context.every((c) => !!c && typeof c === "object" && typeof c.id === "string" && typeof c.name === "string" && typeof c.text === "string") &&
         Array.isArray(d.turns) && d.turns.every((t) => !!t && typeof t === "object" && ["user", "assistant"].includes(t.role) && typeof t.content === "string") &&
