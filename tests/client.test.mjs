@@ -51,6 +51,35 @@ test("browser still posts to the configured HTTP proxy route", async (t) => {
   assert.deepEqual(JSON.parse(options.body), input);
 });
 
+test("browser forwards cancellation to fetch without serializing the signal", async (t) => {
+  const controller = new AbortController();
+  const fetch = t.mock.method(globalThis, "fetch", async (_url, options) => {
+    assert.equal(options.signal, controller.signal);
+    assert.deepEqual(JSON.parse(options.body), input);
+    controller.abort();
+    throw controller.signal.reason;
+  });
+  await assert.rejects(generateText({ ...input, signal: controller.signal }), { name: "AbortError" });
+  await assert.rejects(generateText({ ...input, signal: controller.signal }), { name: "AbortError" });
+  assert.equal(fetch.mock.callCount(), 1);
+});
+
+test("desktop ignores results from canceled native requests", async (t) => {
+  const controller = new AbortController();
+  const invoke = t.mock.fn(async () => {
+    controller.abort();
+    return result;
+  });
+  globalThis.isTauri = true;
+  globalThis.window = { __TAURI_INTERNALS__: { invoke } };
+  t.after(() => {
+    delete globalThis.window;
+    delete globalThis.isTauri;
+  });
+  await assert.rejects(generateText({ ...input, signal: controller.signal }), { name: "AbortError" });
+  assert.deepEqual(invoke.mock.calls[0].arguments[1].input, input);
+});
+
 test("oversized serialized CJK context is blocked before network or native IPC", async (t) => {
   const fetch = t.mock.method(globalThis, "fetch", async () => Response.json(result));
   const invoke = t.mock.fn();

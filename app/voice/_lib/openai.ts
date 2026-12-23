@@ -2,13 +2,15 @@
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ChatTurn } from "./types";
-import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
+import { generateWithVoiceRetry, isAbortError, throwIfAborted, voicePatternRates } from "./voiceRetry.mjs";
 import { hasDraftPlaceholder, type inferEmailIdentity } from "./emailIdentity.mjs";
 import { renderStructuredEmail } from "./emailDraft.mjs";
 import { MAX_BODY_BYTES } from "../../../shared/request-limits.mjs";
 
 const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
 const DEVICE_KEY = "gw.device.v1";
+
+export { isAbortError };
 
 function validatedProxyUrl(operation: string): string {
   let url: URL;
@@ -31,6 +33,7 @@ type TransportOptions = {
   temperature?: number;
   maxOutputTokens?: number;
   responseFormat?: "email";
+  signal?: AbortSignal;
 } & ({ userPrompt: string; messages?: never } | { messages: ChatTurn[]; userPrompt?: never });
 
 type GenerateOptions = TransportOptions & {
@@ -66,19 +69,24 @@ export async function generateText({ styleRates, draftOutput, ...request }: Gene
     return { ...result, text };
   };
   return styleRates && request.messages
-    ? generateWithVoiceRetry({ ...request, messages: request.messages }, send, styleRates)
+    ? generateWithVoiceRetry({ ...request, messages: request.messages }, send, styleRates, request.signal)
     : send(request);
 }
 
-async function sendOnce({ operation = "draft", ...request }: TransportOptions): Promise<GenerateResult> {
+async function sendOnce({ operation = "draft", signal, ...request }: TransportOptions): Promise<GenerateResult> {
+  throwIfAborted(signal);
   const body = JSON.stringify(request);
   if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) {
     throw new Error(`This request exceeds Ghostwriter’s ${MAX_BODY_BYTES / 1024} KiB limit. Shorten your instructions or draft, or remove some attached context.`);
   }
   if (isTauri()) {
     try {
-      return await invoke<GenerateResult>("generate_text", { input: request, operation, deviceId: deviceId() });
+      const result = await invoke<GenerateResult>("generate_text", { input: request, operation, deviceId: deviceId() });
+      throwIfAborted(signal);
+      return result;
     } catch (error) {
+      throwIfAborted(signal);
+      if (isAbortError(error)) throw error;
       throw new Error(typeof error === "string" ? error : "Ghostwriter could not complete this request.");
     }
   }
@@ -93,10 +101,17 @@ async function sendOnce({ operation = "draft", ...request }: TransportOptions): 
     cache: "no-store",
     redirect: "error",
     body,
-  }).catch(() => {
+    signal,
+  }).catch((error) => {
+    throwIfAborted(signal);
+    if (isAbortError(error)) throw error;
     throw new Error("Could not reach the Ghostwriter proxy. Check that it is running.");
   });
-  const result = await response.json().catch(() => null);
+  const result = await response.json().catch((error) => {
+    if (isAbortError(error)) throw error;
+    return null;
+  });
+  throwIfAborted(signal);
   if (!response.ok || !result?.text) {
     throw new Error(result?.error || `Ghostwriter proxy returned HTTP ${response.status}.`);
   }

@@ -5,6 +5,16 @@ const MAX_HISTORY_TURNS = 8;
 const MAX_HISTORY_BYTES = 8_192;
 const encoder = new TextEncoder();
 
+/** @param {string} request @param {string} [editInstruction] @param {string} [context] */
+export function draftExampleQuery(request, editInstruction, context) {
+  return [request, editInstruction, context?.slice(0, 2000)].join(" ");
+}
+
+/** @param {{name: string, text: string}[]} attachments */
+export function draftAttachmentContext(attachments) {
+  return attachments.map(({ name, text }) => `# ${name}\n\n${text}`).join("\n\n");
+}
+
 /** @param {{role: "user" | "assistant", content: string}[]} history */
 export function boundedDraftHistory(history) {
   let remaining = MAX_HISTORY_BYTES;
