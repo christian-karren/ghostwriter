@@ -288,11 +288,32 @@ pub(crate) fn validate(state: &StudioState) -> AppResult<Vec<String>> {
     Ok(ids)
 }
 
-#[derive(Clone, Copy)]
 enum SaveMode {
     Edit(Option<u64>),
     Migrate,
     Restore,
+}
+
+async fn prune_deleted_drafts(dir: &Path, retained: &HashSet<String>) -> AppResult<()> {
+    let mut entries = match tokio::fs::read_dir(dir).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.into()),
+    };
+    while let Some(entry) = entries.next_entry().await? {
+        let path = entry.path();
+        let name = entry.file_name();
+        if name != "state.json"
+            && path
+                .extension()
+                .is_some_and(|extension| extension == "json")
+            && !name.to_str().is_some_and(|name| retained.contains(name))
+            && !entry.file_type().await?.is_dir()
+        {
+            tokio::fs::remove_file(path).await?;
+        }
+    }
+    Ok(())
 }
 
 async fn save(root: &DataRoot, state: &StudioState, mode: SaveMode) -> AppResult<Metadata> {
@@ -329,6 +350,7 @@ async fn save(root: &DataRoot, state: &StudioState, mode: SaveMode) -> AppResult
             previous.as_ref().and_then(|meta| meta.migrated_at)
         },
     };
+    let mut retained_files = HashSet::new();
     for (draft, id) in state.drafts.iter().zip(&meta.draft_ids) {
         let name = draft_name(id)?;
         replace(
@@ -338,8 +360,19 @@ async fn save(root: &DataRoot, state: &StudioState, mode: SaveMode) -> AppResult
             |value| valid_draft(value, id),
         )
         .await?;
+        retained_files.insert(name);
     }
     if let Some(mut last_good) = previous {
+        let retained_drafts: HashSet<_> = meta.draft_ids.iter().collect();
+        last_good
+            .draft_ids
+            .retain(|id| retained_drafts.contains(id));
+        if last_good.draft_ids.is_empty() {
+            last_good.draft_ids.clone_from(&meta.draft_ids);
+            last_good.active_id.clone_from(&meta.active_id);
+        } else if !last_good.draft_ids.contains(&last_good.active_id) {
+            last_good.active_id.clone_from(&last_good.draft_ids[0]);
+        }
         let retained: HashSet<_> = state
             .jobs
             .iter()
@@ -352,6 +385,8 @@ async fn save(root: &DataRoot, state: &StudioState, mode: SaveMode) -> AppResult
         write_atomic_string(&backup_path, &serde_json::to_string(&last_good)?).await?;
     }
     write_atomic_string(&meta_path, &serde_json::to_string(&meta)?).await?;
+    prune_deleted_drafts(&root.studio_drafts_dir(), &retained_files).await?;
+    prune_deleted_drafts(&root.studio_last_good_dir(), &retained_files).await?;
     Ok(meta)
 }
 
@@ -447,6 +482,44 @@ pub(crate) mod tests {
             write(&root, &state, Some(restored.revision)).await.unwrap(),
             restored.revision + 1
         );
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn deleting_a_draft_prunes_its_files_without_breaking_last_good_recovery() {
+        let root = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        let mut state = snapshot("delete me");
+        let mut kept = snapshot("keep me").drafts.remove(0);
+        kept["id"] = json!("state");
+        state.drafts.push(kept);
+        write(&root, &state, Some(0)).await.unwrap();
+        for draft in &mut state.drafts {
+            draft["canvas"] = json!("updated");
+        }
+        write(&root, &state, Some(1)).await.unwrap();
+        for dir in [root.studio_drafts_dir(), root.studio_last_good_dir()] {
+            assert!(dir.join("a.json").is_file());
+            assert!(dir.join("draft.state.json").is_file());
+            write_atomic_string(&dir.join("orphan.json"), "{}")
+                .await
+                .unwrap();
+            write_atomic_string(&dir.join("unrelated.txt"), "keep this")
+                .await
+                .unwrap();
+        }
+        state.drafts.remove(0);
+        state.active_id = "state".into();
+        write(&root, &state, Some(2)).await.unwrap();
+        for dir in [root.studio_drafts_dir(), root.studio_last_good_dir()] {
+            assert!(!dir.join("a.json").exists());
+            assert!(!dir.join("orphan.json").exists());
+            assert!(dir.join("draft.state.json").is_file());
+            assert!(dir.join("unrelated.txt").is_file());
+        }
+        tokio::fs::write(root.studio_meta(), b"{").await.unwrap();
+        let recovered = read(&root).await.unwrap();
+        assert!(recovered.recovered_from_last_good);
+        assert_eq!(recovered.state, Some(state));
         tokio::fs::remove_dir_all(&root.0).await.unwrap();
     }
 
