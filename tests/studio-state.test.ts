@@ -174,6 +174,15 @@ test("Copy, Export and Done deduplicate learning across repeated clicks and rest
   assert.equal(twice.jobs[0].id, once.jobs[0].id);
 });
 
+test("Remember this edit sees manual edits made before accepting a revision", () => {
+  const state = emptyStudio();
+  const draft = { ...state.drafts[0], canvas: "My edit", baseline: "The first draft",
+    suggestion: { base: "My edit", text: "The revised draft", instruction: "revise" } };
+  const revised = acceptSuggestion(draft);
+  const proposed = proposeEditForDraft({ ...state, drafts: [revised] }, draft.id);
+  assert.deepEqual(proposed.jobs.map(({ draft, rewrite }) => [draft, rewrite]), [["The first draft", "My edit"]]);
+});
+
 test("minor/no-op edits never enqueue paid learning", () => {
   const state = emptyStudio();
   const finished = finishDraft(state, state.activeId, () => false);

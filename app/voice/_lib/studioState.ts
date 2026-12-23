@@ -216,7 +216,7 @@ export function finishDraft(state: StudioState, draftId: string, shouldLearn = h
 
 export function proposeEditForDraft(state: StudioState, draftId: string): StudioState {
   const draft = state.drafts.find((d) => d.id === draftId);
-  return draft ? addEditProposals(state, draft, [{ draft: draft.baseline, rewrite: draft.canvas }]) : state;
+  return draft ? addEditProposals(state, draft, [...draft.segments, { draft: draft.baseline, rewrite: draft.canvas }]) : state;
 }
 
 export function purgeLearningJob(state: StudioState, jobId: string): StudioState {
