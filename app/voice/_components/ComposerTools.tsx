@@ -2,17 +2,19 @@
 
 import Link from "next/link";
 import { useEffect, useId, useRef, useState } from "react";
+import type { buildContextPreview } from "../_lib/contextPreview.mjs";
 import type { WritingFormat } from "../_lib/types";
 import { Icon, IconButton } from "./Icon";
 
 const formats = [{ id: "email", name: "Email" }, { id: "tweet", name: "Post / thread" }, { id: "blog", name: "Blog post" }] as const;
 
-export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLocked, onVoice, onFormat, onAttach, onBlank, uploading, busy }: {
+export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLocked, onVoice, onFormat, onAttach, onBlank, uploading, busy, contextPreview, contextError, sourcesHref }: {
   voiceId: string; format: WritingFormat; voices: { id: string; name: string }[];
   voiceLocked: boolean; formatLocked: boolean; onVoice: (id: string) => void; onFormat: (format: WritingFormat) => void;
   onAttach: () => void; onBlank?: () => void; uploading: boolean; busy: boolean;
+  contextPreview?: ReturnType<typeof buildContextPreview>; contextError: boolean; sourcesHref: string;
 }) {
-  const [menu, setMenu] = useState<"voice" | "format" | null>(null);
+  const [menu, setMenu] = useState<"voice" | "format" | "context" | null>(null);
   const root = useRef<HTMLDivElement>(null);
   const popup = useRef<HTMLDivElement>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
@@ -23,7 +25,8 @@ export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLock
 
   useEffect(() => {
     if (!menu) return;
-    popup.current?.querySelector<HTMLElement>("button, a")?.focus();
+    if (menu === "context") popup.current?.focus();
+    else popup.current?.querySelector<HTMLElement>("button, a")?.focus();
     const outside = (event: PointerEvent) => { if (!root.current?.contains(event.target as Node)) setMenu(null); };
     document.addEventListener("pointerdown", outside);
     return () => document.removeEventListener("pointerdown", outside);
@@ -36,7 +39,7 @@ export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLock
   }} onKeyDown={(event) => {
     if (!menu) return;
     if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); }
-    if (event.key === "ArrowDown" || event.key === "ArrowUp") {
+    if (menu !== "context" && (event.key === "ArrowDown" || event.key === "ArrowUp")) {
       const items = Array.from(popup.current?.querySelectorAll<HTMLElement>("button, a") ?? []);
       if (!items.length) return;
       event.preventDefault();
@@ -68,5 +71,35 @@ export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLock
     <span className="studio-tool-divider" />
     <IconButton label={uploading ? "Reading files…" : "Attach context (PDF, text or Markdown)"} icon="clip" disabled={busy || uploading} onClick={onAttach} />
     {onBlank && <IconButton label="Open blank document" icon="blog" disabled={busy || uploading} onClick={onBlank} />}
+    <div className="studio-composer-scope">
+      <span>{name} · {formatName}</span>
+      <button type="button" className="studio-context-toggle" aria-expanded={menu === "context"} aria-controls={`${id}-context`} aria-haspopup="dialog"
+        title="What will the model see?" onClick={(e) => { trigger.current = e.currentTarget; setMenu(menu === "context" ? null : "context"); }}>
+        {contextPreview?.label ?? "Context preview"}
+      </button>
+    </div>
+    {menu === "context" && <div className="studio-popover studio-context-preview" ref={popup} id={`${id}-context`} role="dialog" tabIndex={-1} aria-label="What will the model see?">
+      <h3>What will the model see?</h3>
+      {contextPreview ? <>
+        <section>
+          <h4>Voice examples</h4>
+          {contextPreview.examples.length ? contextPreview.examples.map((example) => <details key={example.id}>
+            <summary>{example.name}</summary><p>{example.excerpt}</p>
+          </details>) : <Link href={sourcesHref}>Add voice examples</Link>}
+        </section>
+        <section>
+          <h4>For this draft only</h4>
+          {contextPreview.draftOnlyAttachments.length ? contextPreview.draftOnlyAttachments.map((item) => <details key={item.id}>
+            <summary>{item.name} · {item.chars.toLocaleString()} characters</summary><p>{item.excerpt}</p>
+          </details>) : <p>No files attached.</p>}
+        </section>
+        <section>
+          <h4>Saved for future drafts</h4>
+          {contextPreview.savedPreferences.guidance && <p>{contextPreview.savedPreferences.guidance}</p>}
+          {contextPreview.savedPreferences.lessons.length > 0 && <ul>{contextPreview.savedPreferences.lessons.map((lesson, index) => <li key={index}>{lesson}</li>)}</ul>}
+          {!contextPreview.savedPreferences.guidance && !contextPreview.savedPreferences.lessons.length && <p>No saved preferences for this voice and format.</p>}
+        </section>
+      </> : <p role="status">{contextError ? "Could not load voice examples." : "Loading voice examples…"}</p>}
+    </div>}
   </div>;
 }

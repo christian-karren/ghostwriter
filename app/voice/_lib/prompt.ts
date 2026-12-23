@@ -2,7 +2,7 @@ import type { CanvasSelection, ChatTurn, VoiceId, WritingFormat } from "./types"
 import { hydrateSamples, loadCorrections, loadProfile, loadSamples, loadSettings } from "./storage";
 import { readScopedProfile } from "./profile";
 import { draftingGuidance } from "./correctionMemory.mjs";
-import { boundedDraftHistory, draftExamples } from "./draftContext.mjs";
+import { boundedDraftHistory, draftExampleQuery, draftExamples } from "./draftContext.mjs";
 import { voicePatternRates } from "./voiceRetry.mjs";
 import { scopedSystemPrompt } from "./scopedVoice.mjs";
 import { emailIdentityInstruction, inferEmailIdentity, NO_PLACEHOLDERS } from "./emailIdentity.mjs";
@@ -58,7 +58,7 @@ export async function buildDraftRequest(opts: {
   const styleRates = voicePatternRates(evidence);
   const { guidance, lessons } = draftingGuidance(corrections, { voiceId, format });
   const systemPrompt = scopedSystemPrompt({
-    format, query: [request, selection?.instruction, context?.slice(0, 2000)].join(" "),
+    format, query: draftExampleQuery(request, selection?.instruction, context),
     samples: examples,
     core: profile?.userEdited ? profile.profile : scoped?.core ?? profile?.profile,
     formatProfile: scoped?.formats[format]?.text,

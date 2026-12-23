@@ -5,6 +5,16 @@ const patterns = [
   { id: "right", re: /\bright\s*\?/gi, feedback: "Drop the conversational 'right?' tag and make the point directly." },
 ];
 
+/** @param {unknown} error */
+export function isAbortError(error) {
+  return typeof error === "object" && error !== null && "name" in error && error.name === "AbortError";
+}
+
+/** @param {AbortSignal} [signal] */
+export function throwIfAborted(signal) {
+  if (signal?.aborted) throw new DOMException("Request canceled", "AbortError");
+}
+
 /** @param {string[]} samples */
 export function voicePatternRates(samples) {
   const words = samples.reduce((sum, text) => sum + (text.match(/[\p{L}\p{N}]+/gu)?.length ?? 0), 0);
@@ -32,9 +42,12 @@ export function voiceFeedback(text, evidence) {
  * @param {Request} request
  * @param {(request: Request) => Promise<Result>} generate
  * @param {ReturnType<typeof voicePatternRates>} evidence
+ * @param {AbortSignal} [signal]
  */
-export async function generateWithVoiceRetry(request, generate, evidence) {
+export async function generateWithVoiceRetry(request, generate, evidence, signal) {
+  throwIfAborted(signal);
   const first = await generate(request);
+  throwIfAborted(signal);
   if (/^(length|max_tokens)$/i.test(first.finishReason)) return first;
   const notes = voiceFeedback(first.text, evidence);
   if (!notes.length) return first;
@@ -46,9 +59,12 @@ export async function generateWithVoiceRetry(request, generate, evidence) {
         content: "Revise the response above, keeping the original request, facts, and output scope. Address only these voice mismatches:\n- " + notes.join("\n- "),
       }],
     });
+    throwIfAborted(signal);
     return retry.text.trim() && !/^(length|max_tokens)$/i.test(retry.finishReason) &&
       voiceFeedback(retry.text, evidence).length < notes.length ? retry : first;
-  } catch {
+  } catch (error) {
+    throwIfAborted(signal);
+    if (isAbortError(error)) throw error;
     return first;
   }
 }

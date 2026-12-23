@@ -2,7 +2,7 @@
 
 import { invoke, isTauri } from "@tauri-apps/api/core";
 import type { ChatTurn } from "./types";
-import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
+import { generateWithVoiceRetry, isAbortError, throwIfAborted, voicePatternRates } from "./voiceRetry.mjs";
 import { hasDraftPlaceholder, type inferEmailIdentity } from "./emailIdentity.mjs";
 import { renderStructuredEmail } from "./emailDraft.mjs";
 import { MAX_BODY_BYTES } from "../../../shared/request-limits.mjs";
@@ -13,12 +13,15 @@ export { DraftingError, classifyDraftingError, type DraftingReadiness } from "./
 const BASE_URL = process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL ?? "http://127.0.0.1:8787";
 const DEVICE_KEY = "gw.device.v1";
 
+export { isAbortError };
+
 type TransportOptions = {
   operation?: "draft" | "profile" | "rewrite";
   systemPrompt: string;
   temperature?: number;
   maxOutputTokens?: number;
   responseFormat?: "email";
+  signal?: AbortSignal;
 } & ({ userPrompt: string; messages?: never } | { messages: ChatTurn[]; userPrompt?: never });
 
 type GenerateOptions = TransportOptions & {
@@ -60,11 +63,12 @@ export async function generateText({ styleRates, draftOutput, ...request }: Gene
     return { ...result, text };
   };
   return styleRates && request.messages
-    ? generateWithVoiceRetry({ ...request, messages: request.messages }, send, styleRates)
+    ? generateWithVoiceRetry({ ...request, messages: request.messages }, send, styleRates, request.signal)
     : send(request);
 }
 
-async function sendOnce({ operation = "draft", ...request }: TransportOptions): Promise<GenerateResult> {
+async function sendOnce({ operation = "draft", signal, ...request }: TransportOptions): Promise<GenerateResult> {
+  throwIfAborted(signal);
   const body = JSON.stringify(request);
   if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) {
     throw new DraftingError({
@@ -74,9 +78,12 @@ async function sendOnce({ operation = "draft", ...request }: TransportOptions): 
   }
   if (isTauri()) {
     try {
-      return await invoke<GenerateResult>("generate_text", { input: request, operation, deviceId: deviceId() });
+      const result = await invoke<GenerateResult>("generate_text", { input: request, operation, deviceId: deviceId() });
+      throwIfAborted(signal);
+      return result;
     } catch (error) {
-      if (error instanceof Error && error.name === "AbortError") throw error;
+      throwIfAborted(signal);
+      if (isAbortError(error)) throw error;
       throw new DraftingError(error);
     }
   }
@@ -98,16 +105,19 @@ async function sendOnce({ operation = "draft", ...request }: TransportOptions): 
     cache: "no-store",
     redirect: "error",
     body,
+    signal,
   }).catch((error) => {
-    if (error?.name === "AbortError") throw error;
+    throwIfAborted(signal);
+    if (isAbortError(error)) throw error;
     throw new DraftingError({
       code: "temporary_outage", error: "Could not reach the Ghostwriter proxy. Check that it is running.",
     });
   });
   const result = await response.json().catch((error) => {
-    if (error?.name === "AbortError") throw error;
+    if (isAbortError(error)) throw error;
     return null;
   });
+  throwIfAborted(signal);
   if (!response.ok || !result?.text) {
     throw new DraftingError({
       status: response.status,

@@ -38,3 +38,26 @@ test("unavailable or no-better retry keeps the first draft and never tries a thi
     assert.equal(calls, 2);
   }
 });
+
+test("an abort prevents starting or retrying generation, even if a transport returns late", async () => {
+  for (const abortBeforeStart of [true, false]) {
+    const controller = new AbortController();
+    let calls = 0;
+    if (abortBeforeStart) controller.abort();
+    await assert.rejects(generateWithVoiceRetry(request, async () => {
+      calls++;
+      controller.abort();
+      return first;
+    }, sparse, controller.signal), { name: "AbortError" });
+    assert.equal(calls, abortBeforeStart ? 0 : 1);
+  }
+});
+
+test("a retry abort does not fall back to the first draft", async () => {
+  let calls = 0;
+  await assert.rejects(generateWithVoiceRetry(request, async () => {
+    if (++calls === 2) throw new DOMException("Canceled", "AbortError");
+    return first;
+  }, sparse), { name: "AbortError" });
+  assert.equal(calls, 2);
+});
