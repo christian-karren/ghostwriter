@@ -118,6 +118,13 @@ export async function saveStudioSnapshot(storage: Pick<ReturnType<typeof createS
   }
 }
 
+export async function savePreferenceAfterStudioCheck<T>(verifyStudio: () => Promise<boolean>, savePreference: () => Promise<T>): Promise<T> {
+  if (!await verifyStudio()) {
+    throw new Error("Preference not saved. Resolve the studio save error before trying again.");
+  }
+  return savePreference();
+}
+
 function secretField(field: string) {
   const key = field.toLowerCase().replace(/[_ .-]/g, "");
   return /^(key|token|authorization|password|credentials|deviceid)$|apikey|privatekey|secret|accesstoken|refreshtoken/.test(key);

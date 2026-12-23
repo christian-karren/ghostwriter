@@ -5,7 +5,7 @@ import { saveConfirmedPreference } from "../_lib/corrections";
 import { useData } from "../_lib/DataProvider";
 import { createOrResumeDraft, dismissLearningJob, exportDraftMarkdown, exportRecoveryJson, finishDraft, proposeEditForDraft,
   purgeLearningJob, removeDraft, STUDIO_KEY, type StudioDraft, type StudioState } from "../_lib/studioState";
-import { downloadJson, saveStudioSnapshot, studioStorage } from "../_lib/studioStorage";
+import { downloadJson, savePreferenceAfterStudioCheck, saveStudioSnapshot, studioStorage } from "../_lib/studioStorage";
 
 type StudioContext = {
   state: StudioState | null;
@@ -118,10 +118,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     learning.current = true;
     setLearningId(job.id);
     try {
-      await saveConfirmedPreference({
-        id: job.id, request: job.request, draft: job.before ?? job.draft, rewrite: job.after ?? job.rewrite,
-        voiceId: job.voiceId, format: job.format, rule,
-      });
+      await savePreferenceAfterStudioCheck(
+        () => change((current) => current, true),
+        () => saveConfirmedPreference({
+          id: job.id, request: job.request, draft: job.before ?? job.draft, rewrite: job.after ?? job.rewrite,
+          voiceId: job.voiceId, format: job.format, rule,
+        }),
+      );
       const saved = await purgeLearningCopy(jobId);
       const message = saved ? "Preference remembered for future drafts in this format."
         : "Preference remembered. Retry saving the studio to remove the learning copy from device storage.";

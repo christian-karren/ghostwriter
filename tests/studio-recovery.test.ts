@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { emptyStudio, exportDraftMarkdown, exportRecoveryJson, formatBackupFilename, newDraft, verifyStudioCopy } from "../app/voice/_lib/studioState.ts";
-import { createStudioStorage, createWebBackup, saveStudioSnapshot } from "../app/voice/_lib/studioStorage.ts";
+import { createStudioStorage, createWebBackup, savePreferenceAfterStudioCheck, saveStudioSnapshot } from "../app/voice/_lib/studioStorage.ts";
 
 function memoryLocal() {
   const entries = new Map<string, string>();
@@ -107,6 +107,27 @@ test("two windows cannot overwrite the same draft at the same browser revision",
   assert.match((await saveStudioSnapshot(b, second.state, second.revision) as { error: string }).error, /^Not saved: CONFLICT:/);
   assert.equal((await b.load()).state.drafts[0].canvas, "First window edit");
   assert.match(exportRecoveryJson(second.state), /Second window edit/);
+});
+
+test("a stale editor cannot remember a preference another window already dismissed", async () => {
+  const storage = memoryLocal();
+  const a = createStudioStorage({ local: () => storage, withLock });
+  const b = createStudioStorage({ local: () => storage, withLock });
+  const initial = draftLibrary();
+  const state = { ...initial, jobs: initial.jobs.map((job) => ({ ...job, status: "proposed" as const })) };
+  await a.write(state, 0);
+  const current = await a.load();
+  const stale = await b.load();
+  const saved: string[] = [];
+  const remember = async (text: string) => { saved.push(text); };
+  const verify = async (editor: typeof a, snapshot: typeof stale) =>
+    (await saveStudioSnapshot(editor, snapshot.state, snapshot.revision)).status === "saved";
+  await savePreferenceAfterStudioCheck(() => verify(a, current), () => remember("A current preference"));
+  const beforeDismiss = await a.load();
+  await a.write({ ...beforeDismiss.state, jobs: [] }, beforeDismiss.revision);
+  await assert.rejects(savePreferenceAfterStudioCheck(() => verify(b, stale), () => remember("A dismissed preference")), /Preference not saved/);
+  assert.deepEqual(saved, ["A current preference"]);
+  assert.deepEqual((await b.load()).state.jobs, []);
 });
 
 function memoryRecords(initial: { samples: unknown[]; generations: unknown[] }) {
