@@ -1,14 +1,16 @@
 {
-  "name": "portfolio",
+  "name": "ghostwriter",
   "version": "0.1.4",
   "private": true,
+  "engines": {
+    "node": ">=22.18.0"
+  },
   "scripts": {
     "dev": "next dev --turbopack",
     "proxy": "node server/proxy.mjs",
     "test": "node --test tests/*.test.mjs tests/*.test.ts",
     "build": "next build",
     "build:web": "NEXT_PUBLIC_BASE_PATH=/ghostwriter next build && node scripts/sync-web-export.mjs",
-    "start": "next start",
     "lint": "next lint",
     "tauri": "tauri",
     "tauri:dev": "tauri dev",
@@ -18,7 +20,6 @@
   "dependencies": {
     "@tauri-apps/api": "^2.11.0",
     "@tauri-apps/plugin-dialog": "^2.7.1",
-    "@tauri-apps/plugin-opener": "^2.5.4",
     "next": "15.1.6",
     "pdfjs-dist": "^4.10.38",
     "postal-mime": "^4.2.1",

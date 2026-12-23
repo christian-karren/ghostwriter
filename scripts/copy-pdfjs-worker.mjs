@@ -6,8 +6,8 @@ const src = resolve(root, "node_modules/pdfjs-dist/build/pdf.worker.min.mjs");
 const dest = resolve(root, "public/pdf.worker.min.mjs");
 
 if (!existsSync(src)) {
-  console.warn(`[copy-pdfjs-worker] source not found at ${src}; skipping`);
-  process.exit(0);
+  console.error(`[copy-pdfjs-worker] source not found at ${src}`);
+  process.exit(1);
 }
 
 mkdirSync(dirname(dest), { recursive: true });

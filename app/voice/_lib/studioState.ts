@@ -65,6 +65,13 @@ export function isConversation(draft: StudioDraft): boolean {
   return draft.submittedAt !== undefined || draft.turns.length > 0 || !!draft.canvas.trim();
 }
 
+/** Saved briefs are recoverable separately, without naming a conversation before submission. */
+export function unsentBriefTitle(draft: StudioDraft): string | null {
+  if (isConversation(draft)) return null;
+  const notes = draft.composer.replace(/\s+/g, " ").trim();
+  return notes.slice(0, 65) || (draft.context.length ? draft.context[0].name.trim() || "Attached notes" : null);
+}
+
 /** New opens the saved composer before allocating another hidden draft. */
 export function createOrResumeDraft(state: StudioState): StudioState {
   const unsent = state.drafts.filter((draft) => !isConversation(draft));
