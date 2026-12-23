@@ -271,6 +271,7 @@ async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metada
             None,
         ));
     };
+    let recovered_metadata = recovered;
     let mut drafts = Vec::new();
     for id in &meta.draft_ids {
         let name = draft_name(id)?;
@@ -283,6 +284,9 @@ async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metada
         .await?
         .ok_or_else(|| invalid("a referenced draft is missing"))?;
         drafts.push(draft);
+    }
+    if recovered_metadata {
+        drafts.extend(unindexed_live_drafts(library, &meta.draft_ids).await?);
     }
     let revision = meta
         .revision
@@ -301,6 +305,50 @@ async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metada
         },
         Some(meta),
     ))
+}
+
+async fn unindexed_live_drafts(library: &Library, indexed: &[String]) -> AppResult<Vec<Value>> {
+    let mut entries = match tokio::fs::read_dir(library.studio_drafts_dir()).await {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error.into()),
+    };
+    let mut files = Vec::new();
+    while let Some(entry) = entries.next_entry().await? {
+        if entry.file_type().await?.is_file() {
+            files.push(entry.path());
+        }
+    }
+    files.sort_unstable();
+    let mut seen: HashSet<_> = indexed.iter().map(|id| id.to_ascii_lowercase()).collect();
+    let mut drafts = Vec::new();
+    for file in files {
+        if !file.extension().is_some_and(|ext| ext == "json") {
+            continue;
+        }
+        let Stored::Valid(draft, _) = stored(&file, |value: &Value| {
+            value["id"].as_str().is_some_and(|id| {
+                valid_draft(value, id)
+                    && draft_name(id).is_ok_and(|name| {
+                        file.file_name()
+                            .is_some_and(|actual| actual == name.as_str())
+                    })
+            })
+        })
+        .await?
+        else {
+            continue;
+        };
+        if seen.insert(
+            draft["id"]
+                .as_str()
+                .unwrap_or_default()
+                .to_ascii_lowercase(),
+        ) {
+            drafts.push(draft);
+        }
+    }
+    Ok(drafts)
 }
 
 pub async fn read(root: &DataRoot) -> AppResult<StudioRead> {
@@ -717,6 +765,37 @@ pub(crate) mod tests {
         );
         assert_eq!(read(&root).await.unwrap().state, Some(snapshot("original")));
         assert!(!interrupted.exists());
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn recovering_metadata_preserves_new_drafts_missing_from_the_last_good_index() {
+        let root = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        let mut state = snapshot("existing");
+        write(&root, &state, Some(0)).await.unwrap();
+        let mut added = snapshot("intact new work").drafts.remove(0);
+        added["id"] = json!("state");
+        state.drafts.push(added);
+        write(&root, &state, Some(1)).await.unwrap();
+        let library = active_library(&root).await.unwrap();
+        let backup = tokio::fs::read_to_string(library.studio_last_good_dir().join("state.json"))
+            .await
+            .unwrap();
+        assert_eq!(
+            serde_json::from_str::<Metadata>(&backup).unwrap().draft_ids,
+            ["a"]
+        );
+        write_atomic_string(&library.studio_drafts_dir().join("invalid.json"), "{}")
+            .await
+            .unwrap();
+        write_atomic_string(&library.studio_meta(), "{")
+            .await
+            .unwrap();
+        let recovered = read(&root).await.unwrap();
+        assert!(recovered.recovered_from_last_good);
+        assert_eq!(recovered.state.as_ref(), Some(&state));
+        assert_eq!(read(&root).await.unwrap().state, Some(state));
+        assert!(!library.dir.exists());
         tokio::fs::remove_dir_all(&root.0).await.unwrap();
     }
 
