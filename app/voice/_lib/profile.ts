@@ -12,23 +12,35 @@ type CompletedCache = { fingerprint: string; profile: ScopedProfile };
 type ProfileCache = CompletedCache & { complete?: boolean; previous?: CompletedCache };
 const cacheKey = (voiceId: VoiceId) => `gw.voice-profile.v2:${voiceId}`;
 
-export function invalidateScopedProfile(voiceId: VoiceId) {
+export function invalidateScopedProfile(voiceId: VoiceId, { preserveCompleted = false } = {}) {
   pending.delete(voiceId);
+  if (preserveCompleted) return;
   memoryCache.delete(voiceId);
   try {
     localStorage.removeItem(cacheKey(voiceId));
   } catch {}
 }
 
-export async function clearStaleDerivedProfile(
+export async function syncDerivedProfile(
   profile: VoiceProfile | null,
   samples: SampleMeta[],
   save: (profile: VoiceProfile, force: boolean) => Promise<void>,
 ) {
-  if (!profile || profile.userEdited ||
-    (samples.some((sample) => (sample.voiceId ?? "self") === "self") && !isProfileStale(profile, samples))) return false;
-  await save({ profile: "", sampleIds: [], generatedAt: 0, model: "", sampleFingerprint: "" }, false);
-  invalidateScopedProfile("self");
+  const ownSamples = samples.filter((sample) => (sample.voiceId ?? "self") === "self");
+  if (!ownSamples.length) invalidateScopedProfile("self");
+  if (profile?.userEdited || (profile && ownSamples.length && !isProfileStale(profile, ownSamples))) return false;
+  const scoped = ownSamples.length ? readScopedProfile("self", ownSamples) : undefined;
+  if (scoped?.core.trim()) {
+    try {
+      await save(derivedProfile(scoped.core, ownSamples), false);
+    } catch {
+      return false;
+    }
+  } else if (profile) {
+    await save({ profile: "", sampleIds: [], generatedAt: 0, model: "", sampleFingerprint: "" }, false);
+  } else {
+    return false;
+  }
   return true;
 }
 
@@ -104,8 +116,12 @@ export async function extractVoiceProfile(opts: {
   }
 
   const result = await refreshScopedProfile("self", samples);
+  return derivedProfile(result.core, samples);
+}
+
+function derivedProfile(core: string, samples: SampleMeta[]): VoiceProfile {
   return {
-    profile: result.core,
+    profile: core,
     sampleIds: samples.map((s) => s.id),
     generatedAt: Date.now(),
     model: "gpt-4.1-mini",

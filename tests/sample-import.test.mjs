@@ -122,6 +122,18 @@ test("mail review reports attribution and exclusions and selects recent substant
   });
 });
 
+test("duplicate mail keeps its newest dated copy in either export order", async () => {
+  const from = "me@example.test";
+  const duplicate = (name, date) =>
+    `From ${from} 2026-01-01\nFrom: ${from}\nSubject: ${name}\n${date ? `Date: ${date} Jan 2026 12:00:00 +0000\n` : ""}\nThe same authored text.\n`;
+  const messages = [duplicate("Newer", 20), duplicate("Older", 10), duplicate("Undated")];
+  for (const source of [messages.join(""), messages.reverse().join("")]) {
+    const review = await inspectSentMail(source, senderAddresses(from));
+    assert.deepEqual(review.messages.map(({ name, sourceDate }) => [name, sourceDate]), [["Newer", Date.UTC(2026, 0, 20, 12)]]);
+    assert.deepEqual(review.counts, { total: 3, included: 1, skippedSender: 0, skippedEmpty: 0, duplicates: 2 });
+  }
+});
+
 test("URL article extraction includes nested quote and list prose exactly once", () => {
   const block = (tag, textContent, parent) => ({
     nodeType: 1, textContent, childNodes: [{ nodeType: 3, textContent }],

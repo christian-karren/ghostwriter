@@ -155,7 +155,7 @@ export async function inspectSentMail(source, addresses, { limit = 30, existing 
     const previous = candidates.get(content);
     if (previous) {
       counts.duplicates++;
-      if ((previous.sourceDate ?? -Infinity) >= (message.sourceDate ?? -Infinity)) continue;
+      if ((previous.message.sourceDate ?? -Infinity) >= (message.sourceDate ?? -Infinity)) continue;
     }
     const substantive = (content.match(/[\p{L}\p{N}]+(?:['’][\p{L}]+)?/gu)?.length ?? 0) >= 10;
     candidates.set(content, { message, substantive });
