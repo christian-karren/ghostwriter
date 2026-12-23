@@ -429,18 +429,20 @@ async fn prune_legacy_drafts(dir: &Path) -> AppResult<()> {
 }
 
 async fn save(root: &DataRoot, state: &StudioState, mode: SaveMode) -> AppResult<Metadata> {
-    save_with_commit(root, state, mode, |staging, destination| async move {
-        tokio::fs::rename(staging, destination).await
-    })
-    .await
+    save_with_commit(root, state, mode, tokio::fs::rename, sync_directory).await
 }
 
-async fn save_with_commit<F: Future<Output = std::io::Result<()>>>(
+async fn save_with_commit<F, S>(
     root: &DataRoot,
     state: &StudioState,
     mode: SaveMode,
     commit: impl FnOnce(PathBuf, PathBuf) -> F,
-) -> AppResult<Metadata> {
+    sync_published: impl FnOnce(PathBuf) -> S,
+) -> AppResult<Metadata>
+where
+    F: Future<Output = std::io::Result<()>>,
+    S: Future<Output = AppResult<()>>,
+{
     let ids = validate(state)?;
     let library = active_library(root).await?;
     let (revision, previous, previous_state) = match read_library(&library).await {
@@ -504,16 +506,15 @@ async fn save_with_commit<F: Future<Output = std::io::Result<()>>>(
         let _ = tokio::fs::remove_dir_all(&staging.dir).await;
         return Err(error);
     }
-    if sync_directory(dir.clone()).await.is_err() {
-        return Ok(meta);
-    }
+    // The rename is visible but may not survive a crash. Retain the old generation.
+    sync_published(dir.clone()).await.map_err(|error| {
+        AppError::Proxy(format!("Could not confirm the studio save reached disk. Copy or export your draft before reloading. ({error})"))
+    })?;
     let _ = prune_generations(&dir, meta.revision).await;
-    if library.committed_revision.is_none() {
-        let _ = prune_legacy_drafts(&library.studio_drafts_dir()).await;
-        let _ = prune_legacy_drafts(&library.studio_last_good_dir()).await;
-        let _ = tokio::fs::remove_file(root.studio_meta()).await;
-        let _ = tokio::fs::remove_file(library.studio_last_good_dir().join("state.json")).await;
-    }
+    let _ = prune_legacy_drafts(&root.studio_drafts_dir()).await;
+    let _ = prune_legacy_drafts(&root.studio_last_good_dir()).await;
+    let _ = tokio::fs::remove_file(root.studio_meta()).await;
+    let _ = tokio::fs::remove_file(root.studio_last_good_dir().join("state.json")).await;
     Ok(meta)
 }
 
@@ -936,6 +937,7 @@ pub(crate) mod tests {
                 assert!(staging.join("drafts/other.json").is_file());
                 tokio::fs::rename(staging, blocked).await
             },
+            sync_directory,
         )
         .await;
         drop(lock);
@@ -955,6 +957,45 @@ pub(crate) mod tests {
             "2"
         );
         assert!(entries.next_entry().await.unwrap().is_none());
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn a_post_publish_sync_failure_is_reported_and_retains_the_previous_generation() {
+        let root = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        let before = snapshot("saved before");
+        let edited = snapshot("not confirmed durable");
+        let revision = write(&root, &before, Some(0)).await.unwrap();
+        let previous = active_library(&root).await.unwrap();
+        let result = {
+            let _lock = lock(&root).await.unwrap();
+            save_with_commit(
+                &root,
+                &edited,
+                SaveMode::Edit(Some(revision)),
+                tokio::fs::rename,
+                |dir| async move {
+                    assert!(dir.join((revision + 1).to_string()).is_dir());
+                    Err(std::io::Error::other("test directory sync failure").into())
+                },
+            )
+            .await
+        };
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("Could not confirm the studio save reached disk"));
+        assert!(error.contains("test directory sync failure"));
+        assert_eq!(read_library(&previous).await.unwrap().0.state, Some(before));
+        assert!(write(&root, &edited, Some(revision))
+            .await
+            .unwrap_err()
+            .to_string()
+            .starts_with("CONFLICT:"));
+        let reloaded = read(&root).await.unwrap();
+        assert_eq!(reloaded.state.as_ref(), Some(&edited));
+        write(&root, &edited, Some(reloaded.revision))
+            .await
+            .unwrap();
+        assert!(!previous.dir.exists());
         tokio::fs::remove_dir_all(&root.0).await.unwrap();
     }
 
