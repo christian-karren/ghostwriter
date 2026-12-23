@@ -23,6 +23,7 @@ import { Icon, IconButton } from "../_components/Icon";
 const FORMATS: { id: WritingFormat; name: string }[] = [
   { id: "email", name: "Email" }, { id: "tweet", name: "Post / thread" }, { id: "blog", name: "Blog post" },
 ];
+const latestRequests = new WeakMap<ReturnType<typeof useStudio>["edit"], Map<string, AbortController>>();
 
 function download(text: string, filename: string) {
   const url = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
@@ -57,7 +58,6 @@ export default function WritingStudio() {
   // New can resume the same unsent draft ID. Restore its empty composer on activation or clearing.
   useEffect(() => { if (!draft?.canvas.trim()) setFocus(false); }, [state, draft?.canvas]);
   useEffect(() => { transcript.current?.scrollTo({ top: transcript.current.scrollHeight, behavior: "smooth" }); }, [draft?.turns.length, busyId]);
-  useEffect(() => () => { abortControllerRef.current?.abort(); }, []);
   useEffect(() => {
     let stale = false;
     void hydrateSamples(voiceSamples).then(
@@ -98,7 +98,11 @@ export default function WritingStudio() {
     const target: CanvasSelection | undefined = selection ? { ...selection, instruction: request } : undefined;
     const controller = new AbortController();
     const seq = ++requestSeqRef.current;
-    const isCurrent = () => seq === requestSeqRef.current && !controller.signal.aborted;
+    let requests = latestRequests.get(edit);
+    if (!requests) { requests = new Map(); latestRequests.set(edit, requests); }
+    const pending = requests;
+    pending.set(snapshot.id, controller);
+    const isCurrent = () => seq === requestSeqRef.current && !controller.signal.aborted && pending.get(snapshot.id) === controller;
     abortControllerRef.current = controller;
     const voiceName = draftVoiceOptions(samples, draft.voiceId).find((voice) => voice.id === draft.voiceId)?.name ?? "My voice";
     setProgress(snapshot.canvas ? "Revising draft…" : `Writing in ${voiceName}…`);
@@ -128,7 +132,8 @@ export default function WritingStudio() {
     } catch (error) {
       if (isCurrent() && !isAbortError(error)) setError(error instanceof Error ? error.message : String(error));
     } finally {
-      if (isCurrent()) { abortControllerRef.current = null; setBusyId(null); }
+      if (pending.get(snapshot.id) === controller) pending.delete(snapshot.id);
+      if (abortControllerRef.current === controller) { abortControllerRef.current = null; setBusyId(null); }
     }
   }
 

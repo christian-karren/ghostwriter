@@ -6,11 +6,12 @@ const MAX_LCS_CELLS = 4_000_000;
 /** @param {string} text */
 function factRanges(text) {
   const facts = [...text.matchAll(DETAILS)];
+  const detailStarts = new Set(facts.map(({ index }) => index));
   for (const match of text.matchAll(CAPITALIZED)) {
     const word = match[0];
     let previous = match.index - 1;
     while (previous >= 0 && /\s/.test(text[previous])) previous--;
-    if (word !== "I" && previous >= 0 && !/[.!?]/.test(text[previous]) && !/[\p{L}\p{M}]/u.test(text[match.index - 1] ?? "")) facts.push(match);
+    if (word !== "I" && !detailStarts.has(match.index) && previous >= 0 && !/[.!?]/.test(text[previous]) && !/[\p{L}\p{M}]/u.test(text[match.index - 1] ?? "")) facts.push(match);
   }
   return facts.sort((a, b) => a.index - b.index);
 }
@@ -27,8 +28,8 @@ export function diffRevision(baseText, revisedText) {
   const changedFacts = new Set();
   let baseOffset = 0;
   let revisedOffset = 0;
-  const baseFacts = factRanges(baseText);
-  const revisedFacts = factRanges(revisedText);
+  let baseFacts = factRanges(baseText);
+  let revisedFacts = factRanges(revisedText);
   let baseFact = 0;
   let revisedFact = 0;
 
@@ -67,8 +68,19 @@ export function diffRevision(baseText, revisedText) {
   const height = endBase - start + 1;
   const width = endRevised - start + 1;
   if (height === 1 || width === 1 || height * width > MAX_LCS_CELLS) {
-    append("del", base.slice(start, endBase).join(""));
-    append("add", revised.slice(start, endRevised).join(""));
+    const deleted = base.slice(start, endBase).join("");
+    const added = revised.slice(start, endRevised).join("");
+    if (deleted && added) {
+      baseFacts = baseFacts.filter((fact) => fact.index < baseOffset + deleted.length && fact.index + fact[0].length > baseOffset);
+      revisedFacts = revisedFacts.filter((fact) => fact.index < revisedOffset + added.length && fact.index + fact[0].length > revisedOffset);
+      const balance = new Map();
+      for (const [fact] of baseFacts) balance.set(fact, (balance.get(fact) ?? 0) - 1);
+      for (const [fact] of revisedFacts) balance.set(fact, (balance.get(fact) ?? 0) + 1);
+      baseFacts = baseFacts.filter(([fact]) => balance.get(fact) < 0);
+      revisedFacts = revisedFacts.filter(([fact]) => balance.get(fact) > 0);
+    }
+    append("del", deleted);
+    append("add", added);
   } else {
     const lcs = new Uint32Array(height * width);
     for (let i = height - 2; i >= 0; i--) {

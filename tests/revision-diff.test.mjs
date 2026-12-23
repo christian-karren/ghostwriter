@@ -33,3 +33,15 @@ test("unchanged and empty text do not manufacture edits", () => {
   assert.deepEqual(diffRevision("", "new").segments, [{ kind: "add", text: "new" }]);
   assert.deepEqual(diffRevision("old", "").segments, [{ kind: "del", text: "old" }]);
 });
+
+test("large revisions with distant edits only flag changed details", () => {
+  const middle = "plain words ".repeat(1100) + "for Riley on Thursday at 14:00, budget $50. ";
+  const base = `Use the old wording. ${middle}End softly.`;
+  const revised = `Use the new wording. ${middle}End firmly.`;
+  const { segments, changedFacts } = diffRevision(base, revised);
+  assert.ok(segments.some(({ kind, text }) => kind === "del" && text.includes(middle)));
+  assert.deepEqual(changedFacts, []);
+  assert.ok(segments.every(({ fact }) => !fact));
+  assert.deepEqual(diffRevision(base, revised.replace("$50", "$75")).changedFacts, ["$50", "$75"]);
+  assert.deepEqual(diffRevision(base, revised.replace("End firmly", "End firmly at $50")).changedFacts, ["$50"]);
+});
