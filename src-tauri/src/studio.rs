@@ -80,7 +80,13 @@ fn valid_job(job: &Value) -> bool {
         job,
         &["id", "draftId", "request", "voiceId", "draft", "rewrite"],
     ) && valid_format(&job["format"])
-        && matches!(job["status"].as_str(), Some("pending" | "failed" | "done"))
+        && matches!(
+            job["status"].as_str(),
+            Some("proposed" | "pending" | "failed" | "done")
+        )
+        && ["summary", "proposedRule", "before", "after"]
+            .iter()
+            .all(|key| job.get(key).map_or(true, Value::is_string))
 }
 
 fn valid_draft(draft: &Value, id: &str) -> bool {
@@ -282,13 +288,9 @@ async fn save(
     migrating: bool,
 ) -> AppResult<Metadata> {
     let mut recovered = false;
-    let previous = recover(
-        &root.studio_meta(),
-        &root.studio_last_good_dir().join("state.json"),
-        valid_meta,
-        &mut recovered,
-    )
-    .await?;
+    let meta_path = root.studio_meta();
+    let backup_path = root.studio_last_good_dir().join("state.json");
+    let previous = recover(&meta_path, &backup_path, valid_meta, &mut recovered).await?;
     let revision = previous.as_ref().map_or(0, |meta| meta.revision);
     if expected_revision.is_some_and(|expected| expected != revision) {
         return Err(AppError::Proxy("CONFLICT: Studio changed in another window. Copy or export this draft before reloading.".into()));
@@ -305,7 +307,7 @@ async fn save(
         migrated_at: if migrating {
             Some(chrono::Utc::now().timestamp_millis() as u64)
         } else {
-            previous.and_then(|meta| meta.migrated_at)
+            previous.as_ref().and_then(|meta| meta.migrated_at)
         },
     };
     for (draft, id) in state.drafts.iter().zip(&meta.draft_ids) {
@@ -318,13 +320,21 @@ async fn save(
         )
         .await?;
     }
-    replace(
-        &root.studio_meta(),
-        &root.studio_last_good_dir().join("state.json"),
-        &meta,
-        valid_meta,
-    )
-    .await?;
+    if let Some(mut last_good) = previous {
+        let retained: HashSet<_> = state
+            .jobs
+            .iter()
+            .filter_map(|job| job["id"].as_str())
+            .collect();
+        let previous_count = last_good.jobs.len();
+        last_good
+            .jobs
+            .retain(|job| job["id"].as_str().is_some_and(|id| retained.contains(id)));
+        if !recovered || last_good.jobs.len() != previous_count {
+            write_atomic_string(&backup_path, &serde_json::to_string(&last_good)?).await?;
+        }
+    }
+    write_atomic_string(&meta_path, &serde_json::to_string(&meta)?).await?;
     Ok(meta)
 }
 
@@ -392,6 +402,26 @@ pub(crate) mod tests {
             "composer":"","segments":[],"turns":[],"context":[],"updatedAt":0,"done":false
         }]}))
         .unwrap()
+    }
+
+    #[tokio::test]
+    async fn proposed_learning_jobs_survive_storage_but_purged_copies_do_not_recover() {
+        let root = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        let mut state = snapshot("my edit");
+        state.jobs = ["purged", "kept"].iter().map(|id| json!({
+            "id": id, "draftId": "a", "draft": "before", "rewrite": "after",
+            "request": "test request", "voiceId": "self", "format": "email", "status": "proposed",
+            "before": "before", "after": "after", "proposedRule": "Prefer active voice."
+        })).collect();
+        assert_eq!(write(&root, &state, Some(0)).await.unwrap(), 1);
+        assert_eq!(read(&root).await.unwrap().state.as_ref(), Some(&state));
+        state.jobs.remove(0);
+        assert_eq!(write(&root, &state, Some(1)).await.unwrap(), 2);
+        tokio::fs::write(root.studio_meta(), b"{").await.unwrap();
+        let restored = read(&root).await.unwrap();
+        assert!(restored.recovered_from_last_good);
+        assert_eq!(restored.state, Some(state));
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
     }
 
     #[tokio::test]
