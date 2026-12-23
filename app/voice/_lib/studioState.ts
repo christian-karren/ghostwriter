@@ -1,3 +1,4 @@
+import { hasEditableChange, proposeEditPreference } from "./learnFromEdit.mjs";
 import type { ChatTurn, WritingFormat } from "./types";
 
 export const STUDIO_KEY = "gw.studio.v1";
@@ -31,7 +32,11 @@ type LearnJob = EditPair & {
   request: string;
   format: WritingFormat;
   voiceId: string;
-  status: "pending" | "failed" | "done";
+  status: "proposed" | "pending" | "failed" | "done";
+  summary?: string;
+  proposedRule?: string;
+  before?: string;
+  after?: string;
   error?: string;
   lessons?: number;
 };
@@ -151,7 +156,8 @@ export function parseStudio(raw: string | null): StudioState {
         Array.isArray(d.turns) && d.turns.every((t) => !!t && typeof t === "object" && ["user", "assistant"].includes(t.role) && typeof t.content === "string") &&
         (d.suggestion === undefined || (!!d.suggestion && typeof d.suggestion === "object" && typeof d.suggestion.base === "string" && typeof d.suggestion.text === "string" && typeof d.suggestion.instruction === "string" && isValidSelection(d.suggestion.selection, d.suggestion.base.length)))) ||
       !state.jobs.every((j) => isPair(j) && typeof j.id === "string" && typeof j.draftId === "string" &&
-        typeof j.request === "string" && typeof j.voiceId === "string" && formats.has(j.format) && ["pending", "failed", "done"].includes(j.status))) {
+        typeof j.request === "string" && typeof j.voiceId === "string" && formats.has(j.format) && ["proposed", "pending", "failed", "done"].includes(j.status) &&
+        [j.summary, j.proposedRule, j.before, j.after].every((value) => value === undefined || typeof value === "string"))) {
     throw new Error("Your saved studio could not be opened. Its data has been kept intact. Export a recovery copy before clearing site data.");
   }
   if (!state.drafts.some((d) => d.id === state.activeId)) state.activeId = state.drafts[0].id;
@@ -193,19 +199,47 @@ export function discardSuggestion(draft: StudioDraft): StudioDraft {
   return { ...draft, suggestion: undefined, turns: hasProposal ? turns.slice(0, -2) : turns };
 }
 
-/** Repeated Copy/Export/Done clicks share stable jobs, including after a restart. */
-export function finishDraft(state: StudioState, draftId: string, shouldLearn: (a: string, b: string) => boolean, markDone = false): StudioState {
-  const draft = state.drafts.find((d) => d.id === draftId);
-  if (!draft) return state;
-  if (draft.voiceId !== "self") return { ...state, drafts: state.drafts.map((d) => d.id === draftId ? { ...d, done: markDone || d.done } : d) };
-  const pairs = [...draft.segments, { draft: draft.baseline, rewrite: draft.canvas }];
+function addEditProposals(state: StudioState, draft: StudioDraft, pairs: EditPair[], shouldLearn = hasEditableChange): StudioState {
+  if (draft.voiceId !== "self") return state;
   const jobs = [...state.jobs];
   for (const pair of pairs) {
-    if (!shouldLearn(pair.draft, pair.rewrite) || jobs.some((j) => j.draftId === draftId && j.draft === pair.draft && j.rewrite === pair.rewrite)) continue;
-    jobs.push({ ...pair, id: crypto.randomUUID(), draftId, request: draft.turns.find((t) => t.role === "user")?.content ?? draft.title,
-      format: draft.format, voiceId: draft.voiceId, status: "pending" });
+    if (!shouldLearn(pair.draft, pair.rewrite) || jobs.some((j) => j.draftId === draft.id && j.draft === pair.draft && j.rewrite === pair.rewrite)) continue;
+    const proposal = proposeEditPreference(pair.draft, pair.rewrite, draft.format);
+    if (!proposal) continue;
+    jobs.push({ ...pair, id: crypto.randomUUID(), draftId: draft.id, request: draft.turns.find((t) => t.role === "user")?.content ?? draft.title,
+      format: draft.format, voiceId: draft.voiceId, status: "proposed",
+      summary: proposal.summary, proposedRule: proposal.rule, before: proposal.before, after: proposal.after });
   }
-  return { ...state, jobs, drafts: state.drafts.map((d) => d.id === draftId ? { ...d, done: markDone || d.done } : d) };
+  return jobs.length === state.jobs.length ? state : { ...state, jobs };
+}
+
+/** Repeated Copy/Export/Done clicks share stable jobs, including after a restart. */
+export function finishDraft(state: StudioState, draftId: string, shouldLearn = hasEditableChange, markDone = false): StudioState {
+  const draft = state.drafts.find((d) => d.id === draftId);
+  if (!draft) return state;
+  const next = addEditProposals(state, draft, [...draft.segments, { draft: draft.baseline, rewrite: draft.canvas }], shouldLearn);
+  return markDone && !draft.done ? { ...next, drafts: next.drafts.map((d) => d.id === draftId ? { ...d, done: true } : d) } : next;
+}
+
+export function proposeEditForDraft(state: StudioState, draftId: string): StudioState {
+  const draft = state.drafts.find((d) => d.id === draftId);
+  return draft ? addEditProposals(state, draft, [...draft.segments, { draft: draft.baseline, rewrite: draft.canvas }]) : state;
+}
+
+export function purgeLearningJob(state: StudioState, jobId: string): StudioState {
+  const job = state.jobs.find((job) => job.id === jobId);
+  if (!job) return state;
+  const drafts = state.drafts.map((draft) => {
+    if (draft.id !== job.draftId) return draft;
+    const baseline = job.draft === draft.baseline && job.rewrite === draft.canvas ? draft.canvas : draft.baseline;
+    const segments = draft.segments.filter((pair) => pair.draft !== job.draft || pair.rewrite !== job.rewrite);
+    return baseline === draft.baseline && segments.length === draft.segments.length ? draft : { ...draft, baseline, segments };
+  });
+  return { ...state, drafts, jobs: state.jobs.filter((job) => job.id !== jobId) };
+}
+
+export function dismissLearningJob(state: StudioState, jobId: string): StudioState {
+  return purgeLearningJob(state, jobId);
 }
 
 export function exportName(title: string): string {

@@ -1,3 +1,5 @@
+import { skipSourceLedCorrections } from "./correctionMemory.mjs";
+
 /**
  * @template {{ id: string }} Correction
  * @template Options
@@ -28,5 +30,34 @@ export function createCorrectionQueue({ read, create, append, updateDigest }) {
     });
     queue = result.then(() => undefined, () => undefined);
     return result;
+  };
+}
+
+/**
+ * @typedef {{id: string, rule: string, request: string, draft: string, rewrite: string,
+ * voiceId: string, format: import("./types").WritingFormat}} ConfirmedPreference
+ */
+
+/**
+ * @param {{
+ *   read: () => Promise<{corrections: import("./types").Correction[]}>,
+ *   append: (correction: import("./types").Correction) => Promise<import("./types").Correction>,
+ * }} storage
+ */
+export function createConfirmedPreferenceSaver(storage) {
+  const save = skipSourceLedCorrections(createCorrectionQueue({
+    ...storage,
+    async create(id, { rule, request, draft, rewrite, format }) {
+      return { id, createdAt: Date.now(), request: request.trim(), draft, rewrite, note: "",
+        lessons: [rule], voiceId: "self", format };
+    },
+    async updateDigest() {},
+  }));
+  /** @param {ConfirmedPreference} options */
+  return async (options) => {
+    if (options.voiceId !== "self") throw new Error("Only personal voice edits can be remembered.");
+    const rule = options.rule.trim();
+    if (!rule) throw new Error("Enter a preference before remembering it.");
+    return save({ ...options, rule });
   };
 }
