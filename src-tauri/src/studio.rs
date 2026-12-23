@@ -41,6 +41,8 @@ pub struct StudioRead {
     pub state: Option<StudioState>,
     pub revision: u64,
     pub recovered_from_last_good: bool,
+    #[serde(skip)]
+    recovery_blocked: bool,
 }
 
 #[derive(Serialize)]
@@ -277,6 +279,7 @@ async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metada
                 state: None,
                 revision: 0,
                 recovered_from_last_good: false,
+                recovery_blocked: false,
             },
             None,
         ));
@@ -295,9 +298,13 @@ async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metada
         .ok_or_else(|| invalid("a referenced draft is missing"))?;
         drafts.push(draft);
     }
-    if recovered_metadata {
-        drafts.extend(unindexed_live_drafts(library, &meta.draft_ids).await?);
-    }
+    let recovery_blocked = if recovered_metadata {
+        let (additional, blocked) = unindexed_live_drafts(library, &meta.draft_ids).await?;
+        drafts.extend(additional);
+        blocked
+    } else {
+        false
+    };
     let revision = observed_revision(&meta, recovered)?;
     Ok((
         StudioRead {
@@ -309,59 +316,69 @@ async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metada
             }),
             revision,
             recovered_from_last_good: recovered,
+            recovery_blocked,
         },
         Some(meta),
     ))
 }
 
-async fn unindexed_live_drafts(library: &Library, indexed: &[String]) -> AppResult<Vec<Value>> {
+async fn unindexed_live_drafts(
+    library: &Library,
+    indexed: &[String],
+) -> AppResult<(Vec<Value>, bool)> {
     let mut entries = match tokio::fs::read_dir(library.studio_drafts_dir()).await {
         Ok(entries) => entries,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            return Ok((Vec::new(), false))
+        }
         Err(error) => return Err(error.into()),
     };
     let mut files = Vec::new();
     while let Some(entry) = entries.next_entry().await? {
-        if entry.file_type().await?.is_file() {
-            files.push(entry.path());
-        }
+        files.push(entry.path());
     }
     files.sort_unstable();
     let mut seen: HashSet<_> = indexed.iter().map(|id| id.to_ascii_lowercase()).collect();
+    let indexed_files = indexed
+        .iter()
+        .map(|id| draft_name(id))
+        .collect::<AppResult<HashSet<_>>>()?;
     let mut drafts = Vec::new();
+    let mut blocked = false;
     for file in files {
-        if !file.extension().is_some_and(|ext| ext == "json") {
-            continue;
-        }
-        let Ok(Stored::Valid(draft, _)) = stored(&file, |value: &Value| {
-            value["id"].as_str().is_some_and(|id| {
-                valid_draft(value, id)
-                    && draft_name(id).is_ok_and(|name| {
-                        file.file_name()
-                            .is_some_and(|actual| actual == name.as_str())
-                    })
-            })
-        })
-        .await
-        else {
+        let Some(name) = file.file_name().and_then(|name| name.to_str()) else {
             continue;
         };
-        if seen.insert(
-            draft["id"]
-                .as_str()
-                .unwrap_or_default()
-                .to_ascii_lowercase(),
-        ) {
-            drafts.push(draft);
+        let Some(stem) = name.strip_suffix(".json") else {
+            continue;
+        };
+        let id = stem.strip_prefix("draft.").unwrap_or(stem);
+        if indexed_files.contains(name) || !draft_name(id).is_ok_and(|expected| expected == name) {
+            continue;
         }
+        if tokio::fs::symlink_metadata(&file)
+            .await
+            .is_ok_and(|metadata| metadata.is_file())
+        {
+            if let Ok(Stored::Valid(draft, _)) = stored(&file, |value| valid_draft(value, id)).await
+            {
+                if seen.insert(id.to_ascii_lowercase()) {
+                    drafts.push(draft);
+                    continue;
+                }
+            }
+        }
+        blocked = true;
     }
-    Ok(drafts)
+    Ok((drafts, blocked))
 }
 
 pub async fn read(root: &DataRoot) -> AppResult<StudioRead> {
     let _lock = lock(root).await?;
     let mut snapshot = read_locked(root).await?;
-    if snapshot.recovered_from_last_good {
+    if snapshot.recovery_blocked {
+        snapshot.revision = 0;
+    } else if snapshot.recovered_from_last_good {
         if let Some(state) = &snapshot.state {
             // Never give an editable revision to a recovery that could not be committed.
             snapshot.revision = save(root, state, SaveMode::Repair)
@@ -447,7 +464,8 @@ where
     let library = active_library(root).await?;
     let (revision, previous, previous_state) = match read_library(&library).await {
         Ok((snapshot, _))
-            if snapshot.recovered_from_last_good && matches!(mode, SaveMode::Edit(_)) =>
+            if (snapshot.recovered_from_last_good && matches!(mode, SaveMode::Edit(_)))
+                || (snapshot.recovery_blocked && matches!(mode, SaveMode::Repair)) =>
         {
             return Err(conflict());
         }
@@ -486,6 +504,7 @@ where
     };
     let dir = generations(root);
     tokio::fs::create_dir_all(&dir).await?;
+    prune_generation_dirs(&dir, |name| name.starts_with(".pending-")).await?;
     sync_directory(root.studio_dir()).await?;
     let staging = Library {
         dir: dir.join(format!(".pending-{}", uuid::Uuid::now_v7())),
@@ -510,7 +529,10 @@ where
     sync_published(dir.clone()).await.map_err(|error| {
         AppError::Proxy(format!("Could not confirm the studio save reached disk. Copy or export your draft before reloading. ({error})"))
     })?;
-    let _ = prune_generations(&dir, meta.revision).await;
+    let _ = prune_generation_dirs(&dir, |name| {
+        name.parse::<u64>().is_ok_and(|old| old < meta.revision)
+    })
+    .await;
     let _ = prune_legacy_drafts(&root.studio_drafts_dir()).await;
     let _ = prune_legacy_drafts(&root.studio_last_good_dir()).await;
     let _ = tokio::fs::remove_file(root.studio_meta()).await;
@@ -518,14 +540,11 @@ where
     Ok(meta)
 }
 
-async fn prune_generations(dir: &Path, revision: u64) -> AppResult<()> {
+async fn prune_generation_dirs(dir: &Path, should_prune: impl Fn(&str) -> bool) -> AppResult<()> {
     let mut entries = tokio::fs::read_dir(dir).await?;
     while let Some(entry) = entries.next_entry().await? {
         let name = entry.file_name();
-        if name.to_str().is_some_and(|name| {
-            name.starts_with(".pending-") || name.parse::<u64>().is_ok_and(|old| old < revision)
-        }) && entry.file_type().await?.is_dir()
-        {
+        if name.to_str().is_some_and(&should_prune) && entry.file_type().await?.is_dir() {
             let _ = tokio::fs::remove_dir_all(entry.path()).await;
         }
     }
@@ -798,9 +817,12 @@ pub(crate) mod tests {
             serde_json::from_str::<Metadata>(&backup).unwrap().draft_ids,
             ["a"]
         );
-        write_atomic_string(&library.studio_drafts_dir().join("invalid.json"), "{}")
-            .await
-            .unwrap();
+        write_atomic_string(
+            &library.studio_drafts_dir().join("unrelated.notes.json"),
+            "{}",
+        )
+        .await
+        .unwrap();
         write_atomic_string(&library.studio_meta(), "{")
             .await
             .unwrap();
@@ -809,6 +831,107 @@ pub(crate) mod tests {
         assert_eq!(recovered.state.as_ref(), Some(&state));
         assert_eq!(read(&root).await.unwrap().state, Some(state));
         assert!(!library.dir.exists());
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn metadata_repair_preserves_unreadable_unindexed_draft_originals() {
+        let root = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        let mut state = snapshot("recoverable draft");
+        write(&root, &state, Some(0)).await.unwrap();
+        let mut newer = snapshot("newer work").drafts.remove(0);
+        newer["id"] = json!("newer");
+        state.drafts.push(newer);
+        let revision = write(&root, &state, Some(1)).await.unwrap();
+        let library = active_library(&root).await.unwrap();
+        let unavailable = library.studio_drafts_dir().join("newer.json");
+        write_atomic_string(&library.studio_meta(), "{")
+            .await
+            .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let permissions = tokio::fs::metadata(&unavailable)
+                .await
+                .unwrap()
+                .permissions();
+            tokio::fs::set_permissions(&unavailable, std::fs::Permissions::from_mode(0))
+                .await
+                .unwrap();
+            if tokio::fs::read(&unavailable).await.is_err() {
+                assert_eq!(read(&root).await.unwrap().revision, 0);
+            }
+            tokio::fs::set_permissions(&unavailable, permissions)
+                .await
+                .unwrap();
+            assert_eq!(
+                tokio::fs::read_to_string(&unavailable).await.unwrap(),
+                state.drafts[1].to_string()
+            );
+        }
+        write_atomic_string(&unavailable, "{broken draft bytes")
+            .await
+            .unwrap();
+
+        let recovered = read(&root).await.unwrap();
+        assert!(recovered.recovered_from_last_good);
+        assert_eq!(recovered.state, Some(snapshot("recoverable draft")));
+        assert_eq!(recovered.revision, 0);
+        assert_eq!(
+            tokio::fs::read_to_string(&unavailable).await.unwrap(),
+            "{broken draft bytes"
+        );
+        assert_eq!(
+            active_library(&root).await.unwrap().committed_revision,
+            Some(revision)
+        );
+        assert!(
+            write(&root, &snapshot("overwrite"), Some(recovered.revision))
+                .await
+                .is_err()
+        );
+
+        write_atomic_string(&unavailable, &state.drafts[1].to_string())
+            .await
+            .unwrap();
+        let repaired = read(&root).await.unwrap();
+        assert_eq!(repaired.state, Some(state));
+        assert!(repaired.revision > revision);
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn abandoned_staging_is_reclaimed_even_if_the_next_save_fails() {
+        let root = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        let saved = snapshot("last saved");
+        let revision = write(&root, &saved, Some(0)).await.unwrap();
+        let abandoned = generations(&root).join(".pending-abandoned");
+        write_atomic_string(&abandoned.join("drafts/a.json"), "abandoned")
+            .await
+            .unwrap();
+        let result = {
+            let _lock = lock(&root).await.unwrap();
+            save_with_commit(
+                &root,
+                &snapshot("next save"),
+                SaveMode::Edit(Some(revision)),
+                |staged, _| async move {
+                    assert!(!abandoned.exists());
+                    assert!(staged.join("drafts/a.json").is_file());
+                    Err(std::io::Error::other("synthetic save failure"))
+                },
+                sync_directory,
+            )
+            .await
+        };
+        assert!(matches!(result, Err(AppError::Io(_))));
+        let mut entries = tokio::fs::read_dir(generations(&root)).await.unwrap();
+        assert_eq!(
+            entries.next_entry().await.unwrap().unwrap().file_name(),
+            revision.to_string().as_str()
+        );
+        assert!(entries.next_entry().await.unwrap().is_none());
+        assert_eq!(read(&root).await.unwrap().state, Some(saved));
         tokio::fs::remove_dir_all(&root.0).await.unwrap();
     }
 
