@@ -52,3 +52,11 @@ test("proposes both a one-word edit and a substantial revision, but not whitespa
     assert.equal(proposeEditPreference(before, after, "email"), null);
   }
 });
+
+test("larger edits offer standalone rules for a measurable change, or leave the rule blank", () => {
+  const draft = join(setup, argument);
+  assert.equal(proposeEditPreference(draft, join(argument, setup), "blog").rule, "Lead with the main point before background context.");
+  assert.equal(proposeEditPreference(draft, argument, "blog").rule, "Keep similar drafts more concise and cut extra setup.");
+  const unrelated = "Staff at the library now host two regular events for young readers and one for parents visiting after school.";
+  assert.equal(proposeEditPreference(draft, unrelated, "blog").rule, "");
+});

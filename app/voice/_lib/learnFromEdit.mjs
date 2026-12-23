@@ -108,5 +108,11 @@ export function proposeEditPreference(draft, final, format) {
   if (isShort && after) {
     return { summary: "You added some wording.", rule: `Use wording like “${after}” when it fits the context.`, before, after };
   }
-  return { summary: "You made a larger revision.", rule: "Prefer the revised structure and wording in similar drafts.", before, after };
+  let rule = "";
+  if (movedWords(paragraphs(draft), paragraphs(final)) > 0) {
+    rule = "Lead with the main point before background context.";
+  } else if (newWords.length < oldWords.length * 0.8) {
+    rule = "Keep similar drafts more concise and cut extra setup.";
+  }
+  return { summary: "You made a larger revision.", rule, before, after };
 }
