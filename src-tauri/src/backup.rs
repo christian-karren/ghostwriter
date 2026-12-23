@@ -342,11 +342,11 @@ mod tests {
     #[tokio::test]
     async fn explicit_backup_restore_can_replace_two_corrupt_metadata_copies() {
         let source = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
-        let target = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
         let restored = studio::tests::snapshot("recover this draft");
         studio::write(&source, &restored, Some(0)).await.unwrap();
         let bundle = export_bundle(&source).await.unwrap();
         for backup in [bundle, serde_json::to_string(&restored).unwrap()] {
+            let target = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
             write_atomic(&target.studio_meta(), b"{").await.unwrap();
             write_atomic(
                 &target.studio_last_good_dir().join("state.json"),
@@ -360,10 +360,9 @@ mod tests {
             let persisted = studio::read(&target).await.unwrap();
             assert_eq!(persisted.state, Some(restored.clone()));
             assert_eq!(persisted.revision, 1);
+            tokio::fs::remove_dir_all(&target.0).await.unwrap();
         }
-        for root in [source, target] {
-            tokio::fs::remove_dir_all(&root.0).await.unwrap();
-        }
+        tokio::fs::remove_dir_all(&source.0).await.unwrap();
     }
 
     #[tokio::test]
