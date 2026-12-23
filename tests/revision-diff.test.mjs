@@ -57,3 +57,14 @@ test("a sign change highlights the complete old and new numeric fact", () => {
   }
   assert.deepEqual(diffRevision("Net: −$500 yesterday.", "Net: −$500 today.").changedFacts, []);
 });
+
+test("reformatting a hyphenated identifier does not change its numeric detail", () => {
+  const { hasChanges, changedFacts, segments } = diffRevision("Use ISO-9001.", "Use ISO 9001.");
+  assert.equal(hasChanges, true);
+  assert.deepEqual(changedFacts, []);
+  assert.deepEqual(segments.filter(({ kind }) => kind !== "same"), [
+    { kind: "del", text: "-" },
+    { kind: "add", text: " " },
+  ]);
+  assert.deepEqual(diffRevision("Net: ($500).", "Net: (-$500).").changedFacts, ["$500", "-$500"]);
+});
