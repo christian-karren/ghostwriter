@@ -133,10 +133,10 @@ function SamplesStep({
 
       <div className="flex-1 flex flex-col items-center justify-center px-6 pb-12 max-w-2xl mx-auto w-full">
         <h2 className="text-[32px] sm:text-[40px] font-semibold tracking-tight2 text-neutral-800 text-center leading-[1.1]">
-          Upload a writing sample
+          Add a writing sample
         </h2>
         <p className="mt-4 text-[15px] sm:text-[16px] text-neutral-500 text-center max-w-lg leading-relaxed">
-          Add something you wrote. You can add more formats and author voices later.
+          Paste something you wrote or choose a file. You can add more formats and author voices later.
         </p>
 
         <div className="mt-6 w-full">

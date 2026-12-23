@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { articleContent, authorSlug, detectFormat, existingEmailBodies, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
-import { hasLeadingMailHeaders, parseSentMail, senderAddresses } from "../app/voice/_lib/sentMail.mjs";
+import { articleContent, authorSlug, detectFormat, existingEmailBodies, reviewWritingFormat, sampleImportContent } from "../app/voice/_lib/sampleImport.mjs";
+import { hasLeadingMailHeaders, inspectSentMail, parseSentMail, senderAddresses, stripSentBody } from "../app/voice/_lib/sentMail.mjs";
 
 test("author voice slugs preserve non-Latin names and existing Latin normalization", () => {
   assert.equal(authorSlug("  宮崎 駿  "), "宮崎-駿");
@@ -18,6 +18,15 @@ test("inferred and manually selected email imports keep only authored text", () 
   assert.equal(detectFormat(ambiguous), "blog");
   assert.equal(sampleImportContent(ambiguous, "email"), "Friday works.");
   assert.equal(sampleImportContent(ambiguous, "blog"), ambiguous);
+});
+
+test("review keeps pasted writing when the guessed email format would strip all of it", () => {
+  const excerpt = "On Dec 1, Pat wrote:\n\nThose words became the opening line of the story.";
+  assert.equal(detectFormat(excerpt), "email");
+  assert.equal(sampleImportContent(excerpt, "email"), "");
+  assert.equal(reviewWritingFormat(excerpt), "blog");
+  assert.equal(sampleImportContent(excerpt, reviewWritingFormat(excerpt)), excerpt);
+  assert.equal(reviewWritingFormat("Friday works.\n\n" + excerpt), "email");
 });
 
 test("Outlook exports keep the body after leading headers but not the quoted thread", async () => {
@@ -42,6 +51,75 @@ test("a folded leading From header still routes through raw-mail sender filterin
   assert.equal(hasLeadingMailHeaders("My reply.\r\n\r\n" + text), false);
   assert.deepEqual(await parseSentMail(text, senderAddresses("me@example.test")), []);
   assert.equal((await parseSentMail(text, senderAddresses("other@example.test")))[0].content, "A message from Other.");
+});
+
+test("strips forwarded threads and mobile signatures without dropping inline answers", () => {
+  for (const marker of ["---------- Forwarded message ---------", "Begin forwarded message:", "-----Original Message-----",
+    "From: Other\nSent: Thursday\nTo: Me\nSubject: Meeting"]) {
+    assert.equal(stripSentBody(`My note.\n\n${marker}\nOther people's words.`), "My note.");
+  }
+  for (const signature of ["Sent from my iPhone", "Sent from my iPad", "Sent from Outlook for iOS",
+    "Sent from Outlook for Android", "Sent from Proton Mail", "Sent from Mail for Windows", "Get Outlook for Android", "-- "]) {
+    assert.equal(stripSentBody(`On Thursday, Pat wrote:\n> First question\nMy first answer.\n>> Second question\nMy second answer.\n\n${signature}\nSignature details`),
+      "My first answer.\nMy second answer.");
+  }
+});
+
+test("an authored On line is not part of the reply attribution that follows it", () => {
+  for (const attribution of ["On Dec 1, Pat wrote:", "On Dec 1, Pat\nwrote:"]) {
+    assert.equal(stripSentBody(`On Tuesday we should ship.\n${attribution}\n> The old plan.\nI can send it.`),
+      "On Tuesday we should ship.\nI can send it.");
+  }
+});
+
+test("HTML mail drops nested quote and signature markup but keeps an inline answer", async () => {
+  const source = 'From: me@example.test\nContent-Type: text/html\n\n<div>My note &amp; plan.</div>' +
+    '<div class="gmail_quote"><div>Someone else wrote</div><blockquote>Old thread</blockquote></div>' +
+    '<p>My inline answer.</p><div class="gmail_signature">Signature</div>';
+  const { messages } = await inspectSentMail(source, senderAddresses("me@example.test"));
+  assert.equal(messages[0].content, "My note & plan.\n\nMy inline answer.");
+});
+
+test("mail preserves replies below a blockquote and prefers the plain-text alternative", async () => {
+  const html = "<p>On Dec 1, Pat wrote:</p><blockquote><p>Old question.</p></blockquote><p>HTML reply.</p>";
+  const headers = "From: me@example.test\nContent-Type: ";
+  const multipart = headers + 'multipart/alternative; boundary="reply"\n\n' +
+    "--reply\nContent-Type: text/plain\n\nOn Dec 1, Pat wrote:\n> Old question.\nPlain reply.\n" +
+    "--reply\nContent-Type: text/html\n\n" + html + "\n--reply--";
+  const addresses = senderAddresses("me@example.test");
+  assert.equal((await inspectSentMail(multipart, addresses)).messages[0]?.content, "Plain reply.");
+  assert.equal((await inspectSentMail(headers + "text/html\n\n" + html, addresses)).messages[0]?.content, "HTML reply.");
+});
+
+test("mail review reports attribution and exclusions and selects recent substantive samples", async () => {
+  const first = "I will bring the notes and put the new agenda next to the door.";
+  const second = "The room opens early so I will set out chairs before the meeting begins.";
+  const message = (from, day, content) =>
+    `From ${from} 2026-01-01\nFrom: Writer <${from}>\nDate: ${day} Jan 2026 12:00:00 +0000\n\n${content}\n`;
+  const source = [
+    message("me@example.test", 1, first),
+    message("alias@example.test", 4, second),
+    message("me@example.test", 6, "Thanks!"),
+    message("other@example.test", 5, "Not written by me."),
+    message("alias@example.test", 3, first),
+    message("alias@example.test", 6, "> Only the earlier sender's words."),
+    message("me@example.test", 6, "Already saved."),
+  ].join("");
+  const review = await inspectSentMail(source, senderAddresses("ME@example.test; alias@example.test"),
+    { limit: 2, existing: new Set(["Already saved."]) });
+  assert.deepEqual(review.counts, { total: 7, included: 2, skippedSender: 1, skippedEmpty: 1, duplicates: 2 });
+  assert.deepEqual(review.messages.map(({ content, from, sourceDate }) => [content, from, sourceDate]), [
+    [second, "alias@example.test", Date.UTC(2026, 0, 4, 12)],
+    [first, "alias@example.test", Date.UTC(2026, 0, 3, 12)],
+  ]);
+  assert.deepEqual(review.detectedSenders, ["alias@example.test", "me@example.test", "other@example.test"]);
+  const unmatched = await inspectSentMail(source, new Set());
+  assert.deepEqual(unmatched.messages, []);
+  assert.equal(unmatched.counts.skippedSender, 7);
+  assert.deepEqual(unmatched.detectedSenders, review.detectedSenders);
+  assert.deepEqual(await inspectSentMail("", new Set()), {
+    messages: [], counts: { total: 0, included: 0, skippedSender: 0, skippedEmpty: 0, duplicates: 0 }, detectedSenders: [],
+  });
 });
 
 test("URL article extraction includes nested quote and list prose exactly once", () => {
