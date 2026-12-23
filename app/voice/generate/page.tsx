@@ -10,7 +10,7 @@ import { generateText } from "../_lib/openai";
 import { extractPdfText, isPdfFile } from "../_lib/pdf";
 import { draftVoiceOptions } from "../_lib/profileLibrary.mjs";
 import { scrubForFormat } from "../_lib/styleGuard";
-import { acceptSuggestion, discardSuggestion, exportName, STUDIO_KEY, submitDraft } from "../_lib/studioState";
+import { acceptSuggestion, discardSuggestion, exportName, submitDraft } from "../_lib/studioState";
 import type { CanvasSelection, WritingFormat } from "../_lib/types";
 import { countWords } from "../_lib/words";
 import { ComposerTools } from "../_components/ComposerTools";
@@ -28,7 +28,8 @@ function download(text: string, filename: string) {
 }
 
 export default function WritingStudio() {
-  const { active: draft, state, edit, saveError, loadError, learningId, notice, finish, setMemoryOpen, retrySave } = useStudio();
+  const { active: draft, state, edit, saveError, loadError, learningId, notice, finish, setMemoryOpen,
+    retrySave, copyActiveDraft, exportRecovery, reloadStudio } = useStudio();
   const { samples } = useData();
   const [busyId, setBusyId] = useState<string | null>(null);
   const [uploading, setUploading] = useState(false);
@@ -119,12 +120,21 @@ export default function WritingStudio() {
     } catch (error) { setError(action === "copy" ? "Could not copy. Select the text and copy with your keyboard, or export it instead." : error instanceof Error ? error.message : String(error)); }
   }
 
+  function recover() {
+    try { exportRecovery(); setError(""); setFeedback("Recovery copy exported."); }
+    catch (error) { setError(error instanceof Error ? error.message : String(error)); }
+  }
+
+  async function reload() {
+    try { await reloadStudio(); setError(""); }
+    catch (error) { setError(error instanceof Error ? error.message : String(error)); }
+  }
+
   if (loadError) return <div className="studio-recovery"><h1>Could not open this studio</h1><p role="alert">{loadError}</p>
-    <button className="studio-button" onClick={() => {
-      let raw = "";
-      try { raw = localStorage.getItem(STUDIO_KEY) ?? ""; } catch { raw = ""; }
-      download(raw, "ghostwriter-recovery.json");
-    }}>Export recovery copy</button></div>;
+    {error && <p role="alert">{error}</p>}
+    {feedback && <p role="status">{feedback}</p>}
+    <button className="studio-button" onClick={recover}>Export recovery copy</button>
+    <button className="studio-button" onClick={() => void reload()}>Try loading again</button></div>;
   if (!draft) return <div className="studio-recovery">Opening your writing studio…</div>;
 
   const busy = busyId === draft.id;
@@ -155,7 +165,14 @@ export default function WritingStudio() {
         <IconButton label={focus ? "Show assistant" : "Hide assistant"} icon="chat" aria-pressed={!focus} onClick={() => setFocus(!focus)} />
       </div>
     </header>}
-    {saveError && <div role="alert" className="studio-save-alert">{saveError} <button onClick={retrySave}>Retry saving</button></div>}
+    {saveError && <div role="alert" className="studio-save-alert">{saveError}{" "}
+      <button onClick={() => void copyActiveDraft().then(() => setFeedback("Draft copied."),
+        () => setError("Could not copy. Export a recovery copy instead."))}>Copy draft</button>{" "}
+      <button onClick={recover}>Export recovery</button>{" "}
+      {saveError.includes("CONFLICT:") ? <button onClick={() => {
+        if (window.confirm("Reload saved drafts and discard unsaved changes in this window?")) void reload();
+      }}>Reload saved drafts</button> : <button onClick={retrySave}>Retry saving</button>}
+    </div>}
     <section className="studio-chat" aria-labelledby="conversation-title" onDragOver={(e) => e.preventDefault()}
       onDrop={(e) => { e.preventDefault(); if (!busyId && !uploading) void attach(e.dataTransfer.files); }}>
       <header className="studio-chat-header">{documentOpen ? <><h2 id="conversation-title"><Icon name="chat" size={18} /><span className="sr-only">Assistant</span></h2><Link className="studio-icon" aria-label={`Voice sources (${voiceSampleCount})`} title={`Voice sources (${voiceSampleCount})`} href={sourcesHref}><Icon name="wave" size={18} /></Link></> : <h1 className="sr-only" id="conversation-title">New draft</h1>}</header>

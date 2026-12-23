@@ -31,6 +31,10 @@ impl DataRoot {
     pub fn voice_history(&self) -> PathBuf { self.voice_dir().join(".history") }
 
     pub fn history_dir(&self) -> PathBuf { self.0.join("history") }
+    pub fn studio_dir(&self) -> PathBuf { self.0.join("studio") }
+    pub fn studio_drafts_dir(&self) -> PathBuf { self.studio_dir().join("drafts") }
+    pub fn studio_last_good_dir(&self) -> PathBuf { self.studio_dir().join(".last-good") }
+    pub fn studio_meta(&self) -> PathBuf { self.studio_dir().join("state.json") }
 
     pub async fn ensure_all(&self) -> AppResult<()> {
         for p in [
@@ -42,6 +46,9 @@ impl DataRoot {
             &self.voice_corrections_dir(),
             &self.voice_history(),
             &self.history_dir(),
+            &self.studio_dir(),
+            &self.studio_drafts_dir(),
+            &self.studio_last_good_dir(),
         ] {
             tokio::fs::create_dir_all(p).await?;
         }
