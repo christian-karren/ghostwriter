@@ -143,6 +143,78 @@ test("CORS permits configured app origins and rejects others before ledger acces
   assert.equal(s.calls.length, 1);
 });
 
+test("Worker health is a read-only CORS route and follows IP quota and configuration", async () => {
+  const s = setup({ GW_IP_DAILY_REQUESTS: "1" });
+  const env = { ...s.bindings, LEDGER: { idFromName: (name) => name, get: () => s.ledger } };
+  const health = (method = "GET") => new Request("https://proxy.example/health", {
+    method, headers: { Origin: "tauri://localhost", "CF-Connecting-IP": "192.0.2.1" },
+  });
+  const preflight = await worker.fetch(health("OPTIONS"), env);
+  assert.equal(preflight.status, 204);
+  assert.equal(preflight.headers.get("Access-Control-Allow-Methods"), "GET, POST");
+  const ready = await worker.fetch(health(), env);
+  assert.equal(ready.headers.get("Access-Control-Allow-Origin"), "tauri://localhost");
+  assert.equal(ready.headers.get("Cache-Control"), "no-store");
+  assert.equal(ready.status, 200);
+  assert.deepEqual(await ready.json(), { ok: true, status: "ready" });
+  assert.equal((await s.ledger.fetch(health())).status, 200);
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.storage.values.size, 0);
+  assert.equal((await s.ledger.fetch(request())).status, 200);
+  const state = structuredClone(s.storage.values);
+  const exhausted = await worker.fetch(health(), env);
+  assert.equal(exhausted.status, 429);
+  assert.deepEqual(await exhausted.json(), {
+    ok: false, status: "quota_exhausted", code: "quota_exhausted", retryable: false,
+    error: "Your daily Ghostwriter limit has been reached. Try again tomorrow (UTC).",
+  });
+  assert.deepEqual(s.storage.values, state);
+  assert.equal(s.calls.length, 1);
+
+  const missing = setup({ OPENAI_API_KEY: "" });
+  for (const result of [await worker.fetch(health(), missing.bindings), await missing.ledger.fetch(health())]) {
+    assert.equal(result.status, 503);
+    assert.deepEqual(await result.json(), {
+      ok: false, status: "unconfigured", code: "unconfigured", retryable: false, error: "Drafting service is not configured.",
+    });
+  }
+  assert.equal(missing.storage.values.size, 0);
+  assert.equal(missing.calls.length, 0);
+});
+
+test("Worker quota checks exact token and spend thresholds across a UTC reset", async () => {
+  const usage = { input: 130, output: 1 };
+  const s = setup({ GW_DAILY_TOKENS: "131", GW_MAX_SPEND_USD: "0.0001072" });
+  const before = Date.UTC(2026, 11, 15);
+  assert.deepEqual(await s.ledger.check(["device:a"], before), { ok: true });
+  assert.ok((await s.ledger.reserve(["device:a"], usage, before)).id);
+  assert.equal((await s.ledger.check(["device:a"], before)).code, "quota_exhausted");
+  const next = before + 86_400_000;
+  assert.deepEqual(await s.ledger.check(["device:a"], next), { ok: true });
+  assert.ok((await s.ledger.reserve(["device:a"], usage, next)).id);
+  assert.equal((await s.ledger.check(["device:b"], next)).code, "service_quota_exhausted");
+});
+
+test("Worker health returns 429 when positive spend or tokens cannot cover the smallest draft", async () => {
+  for (const [code, quota] of [
+    ["quota_exhausted", { GW_DAILY_TOKENS: "131" }],
+    ["quota_exhausted", { GW_IP_DAILY_TOKENS: "131" }],
+    ["service_quota_exhausted", { GW_MAX_SPEND_USD: "0.0000536" }],
+  ]) {
+    const s = setup(quota);
+    const env = { ...s.bindings, LEDGER: { idFromName: (name) => name, get: () => s.ledger } };
+    const health = () => worker.fetch(new Request("https://proxy.example/health", {
+      headers: { "CF-Connecting-IP": "192.0.2.1", "X-Ghostwriter-Device": device },
+    }), env);
+    assert.equal((await health()).status, 200);
+    assert.equal((await s.ledger.fetch(request("draft", { systemPrompt: "x", userPrompt: "x", maxOutputTokens: 1 }))).status, 200);
+    const capped = await health();
+    assert.equal(capped.status, 429);
+    assert.equal((await capped.json()).code, code);
+    assert.equal(s.calls.length, 1);
+  }
+});
+
 test("reservations use UTF-8 byte upper bounds and invalid limits fail closed", () => {
   assert.equal(estimate({ systemPrompt: "é", messages: [{ role: "user", content: "🌍" }], maxOutputTokens: 50 }).input, 2 + 128 + 4 + 32);
   assert.throws(() => limits({ GW_DAILY_REQUESTS: "NaN" }));

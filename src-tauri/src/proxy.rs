@@ -1,6 +1,6 @@
 use reqwest::header::HeaderValue;
 use reqwest::{Client, Url};
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use std::future::Future;
 use std::time::Duration;
 
@@ -44,7 +44,14 @@ pub fn validate_operation(operation: Option<&str>) -> AppResult<&'static str> {
 }
 
 pub fn build_endpoint_url(base_url: &str, operation: Option<&str>) -> AppResult<Url> {
-    let op = validate_operation(operation)?;
+    build_proxy_url(base_url, validate_operation(operation)?)
+}
+
+pub fn build_health_url(base_url: &str) -> AppResult<Url> {
+    build_proxy_url(base_url, "health")
+}
+
+fn build_proxy_url(base_url: &str, path_segment: &str) -> AppResult<Url> {
     let trimmed = base_url.trim().trim_end_matches('/');
     if trimmed.is_empty() {
         return Err(AppError::Proxy(
@@ -76,7 +83,7 @@ pub fn build_endpoint_url(base_url: &str, operation: Option<&str>) -> AppResult<
     url.path_segments_mut()
         .map_err(|_| AppError::Proxy("Invalid Ghostwriter proxy URL.".into()))?
         .pop_if_empty()
-        .push(op);
+        .push(path_segment);
 
     Ok(url)
 }
@@ -100,6 +107,84 @@ fn is_loopback_host(url: &Url) -> bool {
 #[derive(Deserialize)]
 struct ProxyErrorBody {
     error: Option<String>,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ReadinessStatus {
+    Ready,
+    Unconfigured,
+    TemporaryOutage,
+    QuotaExhausted,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DraftingSource {
+    PersonalKey,
+    HostedService,
+    None,
+}
+
+#[derive(Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DraftingReadiness {
+    pub status: ReadinessStatus,
+    pub source: DraftingSource,
+    pub retryable: bool,
+    pub code: Option<String>,
+    pub message: Option<String>,
+}
+
+impl DraftingReadiness {
+    fn ready(source: DraftingSource) -> Self {
+        Self {
+            status: ReadinessStatus::Ready,
+            source,
+            retryable: false,
+            code: None,
+            message: None,
+        }
+    }
+
+    fn unavailable(
+        status: ReadinessStatus,
+        source: DraftingSource,
+        code: String,
+        message: String,
+    ) -> Self {
+        Self {
+            retryable: status == ReadinessStatus::TemporaryOutage,
+            status,
+            source,
+            code: Some(code),
+            message: Some(message),
+        }
+    }
+}
+
+#[derive(Default, Deserialize)]
+struct HealthBody {
+    ok: Option<bool>,
+    status: Option<String>,
+    code: Option<String>,
+    #[serde(rename = "retryable")]
+    _retryable: Option<bool>,
+    error: Option<String>,
+}
+
+fn with_device(
+    request: reqwest::RequestBuilder,
+    device_id: Option<&str>,
+) -> reqwest::RequestBuilder {
+    if let Some(device) = device_id.map(str::trim).filter(|value| !value.is_empty()) {
+        if device.len() <= MAX_DEVICE_ID_LEN && device.bytes().all(|b| b.is_ascii_graphic()) {
+            if let Ok(value) = HeaderValue::from_str(device) {
+                return request.header("X-Ghostwriter-Device", value);
+            }
+        }
+    }
+    request
 }
 
 async fn read_bounded_body(mut response: reqwest::Response) -> AppResult<Vec<u8>> {
@@ -133,14 +218,7 @@ pub async fn generate(
     input: &GenerateInput,
 ) -> AppResult<GenerateResult> {
     let url = build_endpoint_url(base_url, operation)?;
-    let mut request = client.0.post(url).json(input);
-    if let Some(device) = device_id.map(str::trim).filter(|value| !value.is_empty()) {
-        if device.len() <= MAX_DEVICE_ID_LEN && device.bytes().all(|b| b.is_ascii_graphic()) {
-            if let Ok(value) = HeaderValue::from_str(device) {
-                request = request.header("X-Ghostwriter-Device", value);
-            }
-        }
-    }
+    let request = with_device(client.0.post(url).json(input), device_id);
 
     let response = request.send().await.map_err(|_| {
         AppError::Proxy("Could not reach the Ghostwriter proxy. Check that it is running.".into())
@@ -172,6 +250,98 @@ pub async fn generate(
         ));
     }
     Ok(result)
+}
+
+pub async fn check_readiness(
+    has_personal_key: bool,
+    client: &ProxyClient,
+    base_url: &str,
+    device_id: Option<&str>,
+) -> DraftingReadiness {
+    use DraftingSource::{HostedService, PersonalKey};
+    use ReadinessStatus::{QuotaExhausted, TemporaryOutage, Unconfigured};
+
+    if has_personal_key {
+        return DraftingReadiness::ready(PersonalKey);
+    }
+    let url = match build_health_url(base_url) {
+        Ok(url) => url,
+        Err(error) => {
+            let code = if base_url.trim().is_empty() {
+                "unconfigured"
+            } else {
+                "invalid_config"
+            };
+            return DraftingReadiness::unavailable(
+                Unconfigured,
+                DraftingSource::None,
+                code.into(),
+                error.to_string(),
+            );
+        }
+    };
+    let unreachable = || {
+        DraftingReadiness::unavailable(
+            TemporaryOutage,
+            HostedService,
+            "temporary_outage".into(),
+            "Drafting service is temporarily unreachable. Check your connection and try again."
+                .into(),
+        )
+    };
+    let request = with_device(client.0.get(url).timeout(Duration::from_secs(5)), device_id);
+    let Ok(response) = request.send().await else {
+        return unreachable();
+    };
+    let status = response.status();
+    let Ok(bytes) = read_bounded_body(response).await else {
+        return unreachable();
+    };
+    let body = serde_json::from_slice::<HealthBody>(&bytes).unwrap_or_default();
+    let body_status = body.status.as_deref();
+    let code = body.code.as_deref();
+    let quota_code = matches!(code, Some("quota_exhausted" | "service_quota_exhausted"));
+    let (readiness_status, fallback_code, fallback_message) = if status.as_u16() == 429
+        || quota_code
+        || (status.is_success() && body_status == Some("quota_exhausted"))
+    {
+        (
+            QuotaExhausted,
+            "quota_exhausted",
+            "Drafting service quota has been reached.",
+        )
+    } else if (status.as_u16() == 503 && code == Some("unconfigured"))
+        || (status.is_success()
+            && (body_status == Some("unconfigured") || code == Some("unconfigured")))
+    {
+        (
+            Unconfigured,
+            "unconfigured",
+            "Drafting service is not configured.",
+        )
+    } else if status.is_success()
+        && body.ok != Some(false)
+        && matches!(body_status, None | Some("ready"))
+        && code != Some("temporary_outage")
+    {
+        return DraftingReadiness::ready(HostedService);
+    } else {
+        (
+            TemporaryOutage,
+            "temporary_outage",
+            "Drafting service is temporarily unavailable. Try again.",
+        )
+    };
+    DraftingReadiness::unavailable(
+        readiness_status,
+        HostedService,
+        body.code
+            .filter(|code| !code.trim().is_empty())
+            .unwrap_or_else(|| fallback_code.into()),
+        body.error
+            .filter(|error| !error.trim().is_empty())
+            .unwrap_or_else(|| fallback_message.into()),
+    )
 }
 
 pub async fn dispatch_generate<F, Fut>(
@@ -220,6 +390,7 @@ mod tests {
     }
 
     struct CapturedRequest {
+        method: String,
         path: String,
         headers: Vec<(String, String)>,
         body: String,
@@ -273,12 +444,9 @@ mod tests {
             let end = header_end.unwrap();
             let head = String::from_utf8_lossy(&raw[..end - 4]);
             let mut lines = head.lines();
-            let request_line = lines.next().unwrap_or("");
-            let path = request_line
-                .split_whitespace()
-                .nth(1)
-                .unwrap_or("")
-                .to_owned();
+            let mut request_line = lines.next().unwrap_or("").split_whitespace();
+            let method = request_line.next().unwrap_or("").to_owned();
+            let path = request_line.next().unwrap_or("").to_owned();
             let headers = lines
                 .filter_map(|line| {
                     line.split_once(':')
@@ -287,6 +455,7 @@ mod tests {
                 .collect();
             let body = String::from_utf8_lossy(&raw[end..end + content_length]).into_owned();
             let _ = tx.send(CapturedRequest {
+                method,
                 path,
                 headers,
                 body,
@@ -311,6 +480,141 @@ mod tests {
             "maxOutputTokens": 512
         }))
         .unwrap()
+    }
+
+    #[test]
+    fn health_url_uses_the_same_proxy_rules_as_generation() {
+        assert_eq!(
+            build_health_url(" https://proxy.example.com/v1/// ")
+                .unwrap()
+                .as_str(),
+            "https://proxy.example.com/v1/health"
+        );
+        assert_eq!(
+            build_health_url("http://[::1]:8787").unwrap().as_str(),
+            "http://[::1]:8787/health"
+        );
+        for base in [
+            "",
+            "http://proxy.example.com",
+            "https://user@proxy.example.com",
+            "https://proxy.example.com?",
+            "https://proxy.example.com#",
+        ] {
+            assert!(build_health_url(base).is_err(), "{base}");
+        }
+    }
+
+    #[tokio::test]
+    async fn readiness_short_circuits_for_personal_key_and_invalid_configuration() {
+        let client = ProxyClient::new().unwrap();
+        let personal = check_readiness(true, &client, "not a URL", None).await;
+        assert_eq!(
+            serde_json::to_value(personal).unwrap(),
+            json!({
+                "status": "ready", "source": "personal_key", "retryable": false, "code": null, "message": null
+            })
+        );
+        for (base, code, message) in [
+            (
+                "  ",
+                "unconfigured",
+                "Drafting service is not configured in this build.",
+            ),
+            (
+                "not a URL",
+                "invalid_config",
+                "Invalid Ghostwriter proxy URL.",
+            ),
+        ] {
+            let readiness = check_readiness(false, &client, base, None).await;
+            assert_eq!(readiness.status, ReadinessStatus::Unconfigured);
+            assert_eq!(readiness.source, DraftingSource::None);
+            assert!(!readiness.retryable);
+            assert_eq!(readiness.code.as_deref(), Some(code));
+            assert_eq!(readiness.message.as_deref(), Some(message));
+        }
+    }
+
+    #[tokio::test]
+    async fn readiness_reads_health_with_no_writing_and_classifies_responses() {
+        let client = ProxyClient::new().unwrap();
+        for (http, body, expected, retryable, expected_code) in [
+            (
+                "200 OK",
+                json!({"ok":true,"status":"ready"}),
+                ReadinessStatus::Ready,
+                false,
+                None,
+            ),
+            (
+                "503 Service Unavailable",
+                json!({"code":"unconfigured","error":"Not configured."}),
+                ReadinessStatus::Unconfigured,
+                false,
+                Some("unconfigured"),
+            ),
+            (
+                "429 Too Many Requests",
+                json!({"error":"Try tomorrow."}),
+                ReadinessStatus::QuotaExhausted,
+                false,
+                Some("quota_exhausted"),
+            ),
+            (
+                "200 OK",
+                json!({"code":"service_quota_exhausted","status":"quota_exhausted","retryable":true}),
+                ReadinessStatus::QuotaExhausted,
+                false,
+                Some("service_quota_exhausted"),
+            ),
+            (
+                "502 Bad Gateway",
+                json!({"retryable":false}),
+                ReadinessStatus::TemporaryOutage,
+                true,
+                Some("temporary_outage"),
+            ),
+        ] {
+            let (base, rx, handle) = spawn_single_response_server(http, body.to_string());
+            let device = "11111111-2222-3333-4444-555555555555";
+            let readiness = check_readiness(false, &client, &base, Some(device)).await;
+            handle.join().unwrap();
+            let captured = rx.recv().unwrap();
+            assert_eq!(captured.method, "GET");
+            assert_eq!(captured.path, "/health");
+            assert!(captured.body.is_empty());
+            assert!(captured
+                .headers
+                .iter()
+                .any(|(k, v)| k == "x-ghostwriter-device" && v == device));
+            assert_eq!(readiness.status, expected);
+            assert_eq!(readiness.source, DraftingSource::HostedService);
+            assert_eq!(readiness.code.as_deref(), expected_code);
+            assert_eq!(readiness.retryable, retryable);
+            if let Some(error) = body["error"].as_str() {
+                assert_eq!(readiness.message.as_deref(), Some(error));
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn readiness_classifies_an_unreachable_port() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        drop(listener);
+        let client = ProxyClient::new().unwrap();
+        let readiness = check_readiness(false, &client, &format!("http://{addr}"), None).await;
+        assert_eq!(readiness.status, ReadinessStatus::TemporaryOutage);
+        assert_eq!(readiness.source, DraftingSource::HostedService);
+        assert!(readiness.retryable);
+        assert_eq!(readiness.code.as_deref(), Some("temporary_outage"));
+        assert_eq!(
+            readiness.message.as_deref(),
+            Some(
+                "Drafting service is temporarily unreachable. Check your connection and try again."
+            )
+        );
     }
 
     #[test]

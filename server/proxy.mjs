@@ -9,6 +9,8 @@ import { MAX_BODY_BYTES } from "../shared/request-limits.mjs";
 
 const ROUTES = new Set(["/draft", "/profile", "/rewrite"]);
 const DEFAULT_ORIGINS = "http://localhost:3000,http://127.0.0.1:3000,tauri://localhost,http://tauri.localhost,https://tauri.localhost";
+const UNCONFIGURED = { code: "unconfigured", retryable: false, error: "Drafting service is not configured." };
+const OUTAGE = { code: "temporary_outage", retryable: true, error: "Ghostwriter could not complete this request. Please try again." };
 
 function validate(payload) {
   const { systemPrompt, userPrompt, messages, temperature = 0.7, maxOutputTokens = 2048, responseFormat } = payload ?? {};
@@ -53,41 +55,57 @@ function identities(req) {
   return keys;
 }
 
-export function createProxy({ budget, generate, origins = DEFAULT_ORIGINS.split(","), log = console.log }) {
+export function createProxy({ budget, generate, origins = DEFAULT_ORIGINS.split(","), log = console.log, configured = true }) {
   return createServer(async (req, res) => {
     const send = (status, payload) => {
       res.writeHead(status, { "Content-Type": "application/json", "Cache-Control": "no-store" });
       res.end(JSON.stringify(payload));
     };
+    const invalid = (status, error) => send(status, { code: "invalid_request", retryable: false, error });
+    const health = req.url === "/health";
     const origin = req.headers.origin;
     if (origin) {
-      if (!origins.includes(origin)) return send(403, { error: "Origin is not allowed." });
+      if (!origins.includes(origin)) return send(403, { code: "auth_error", retryable: false, error: "Origin is not allowed." });
       res.setHeader("Access-Control-Allow-Origin", origin);
       res.setHeader("Vary", "Origin");
     }
-    if (!ROUTES.has(req.url)) return send(404, { error: "Route not found." });
+    if (!health && !ROUTES.has(req.url)) return invalid(404, "Route not found.");
+    res.setHeader("Access-Control-Allow-Methods", "GET, POST");
     if (req.method === "OPTIONS") {
       res.writeHead(204, {
-        "Access-Control-Allow-Methods": "POST",
         "Access-Control-Allow-Headers": "Content-Type, X-Ghostwriter-Device",
       });
       return res.end();
     }
-    if (req.method !== "POST") return send(405, { error: "Use POST." });
+    if (health) {
+      if (req.method !== "GET") return invalid(405, "Use GET.");
+      if (!configured) return send(503, { ok: false, status: "unconfigured", ...UNCONFIGURED });
+      try {
+        const check = budget.check?.(identities(req));
+        if (check && !check.ok) {
+          return send(429, { ok: false, status: "quota_exhausted", code: check.code, retryable: false, error: check.error });
+        }
+        return send(200, { ok: true, status: "ready" });
+      } catch {
+        return send(502, { ok: false, status: "temporary_outage", ...OUTAGE });
+      }
+    }
+    if (req.method !== "POST") return invalid(405, "Use POST.");
     if (req.headers["content-type"]?.split(";")[0].trim().toLowerCase() !== "application/json") {
-      return send(415, { error: "Use application/json." });
+      return invalid(415, "Use application/json.");
     }
     let request;
     try {
       request = validate(await readBody(req));
     } catch (error) {
-      return send(error.message === "Request is too large." ? 413 : 400, { error: "Invalid or oversized JSON request." });
+      return invalid(error.message === "Request is too large." ? 413 : 400, "Invalid or oversized JSON request.");
     }
-    if (!request) return send(400, { error: "Invalid generation parameters." });
+    if (!request) return invalid(400, "Invalid generation parameters.");
+    if (!configured) return send(503, UNCONFIGURED);
 
     try {
       const ticket = budget.reserve(identities(req), estimateUsage(request));
-      if (ticket.error) return send(429, { error: ticket.error });
+      if (ticket.error) return send(429, { code: ticket.code ?? "quota_exhausted", retryable: false, error: ticket.error });
       let response;
       try {
         response = await generate(request);
@@ -100,11 +118,11 @@ export function createProxy({ budget, generate, origins = DEFAULT_ORIGINS.split(
       const { usage, ...result } = response;
       const { cost, total } = ticket.settle(usage);
       log(JSON.stringify({ route: req.url, model: result.model, ...usage, estimatedCost: cost, estimatedTotal: total }));
-      if (!result.text) return send(502, { error: "OpenAI did not return a draft." });
+      if (!result.text) return send(502, { ...OUTAGE, error: "OpenAI did not return a draft." });
       return send(200, result);
     } catch (error) {
       log(error.message);
-      return send(502, { error: "Ghostwriter could not complete this request. Please try again." });
+      return send(502, OUTAGE);
     }
   });
 }
@@ -119,7 +137,6 @@ function envNumber(name, fallback, integer = false) {
 
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
   const key = process.env.OPENAI_API_KEY?.trim();
-  if (!key) throw new Error("Set OPENAI_API_KEY to run the local proxy.");
   const model = process.env.GW_MODEL || DEFAULT_MODEL;
   const rates = {
     input: envNumber("GW_INPUT_USD_PER_M", model === DEFAULT_MODEL ? DEFAULT_RATES.input : undefined),
@@ -134,7 +151,7 @@ if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1]
   });
   const port = envNumber("GW_PROXY_PORT", 8787, true);
   const origins = (process.env.GW_ALLOWED_ORIGINS || DEFAULT_ORIGINS).split(",").map((value) => value.trim());
-  createProxy({ budget, generate: createOpenAI({ key, model }), origins }).listen(port, "127.0.0.1", () => {
+  createProxy({ budget, generate: createOpenAI({ key, model }), origins, configured: Boolean(key) }).listen(port, "127.0.0.1", () => {
     console.log(`Ghostwriter proxy listening on http://127.0.0.1:${port}`);
   });
 }
