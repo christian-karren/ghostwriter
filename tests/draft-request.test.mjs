@@ -89,6 +89,26 @@ test("draft requests ignore stale derived advice and keep independent preference
   assert.match(manual.systemPrompt, /Use a direct opening/);
 });
 
+test("a remembered personal email closing passes the structured draft provenance check", async (t) => {
+  const lessons = ["Sign off with “Cheers,” instead of “Best,”."];
+  const s = setup(t, [{
+    id: "own", kind: "sent", voiceId: "self", format: "email", content: "Tuesday works.\n\nBest,\nRiley",
+  }, {
+    id: "other", voiceId: "author:other", format: "email", content: "Thursday works.\n\nRegards,\nAvery",
+  }], undefined, [{ id: "preference", voiceId: "self", format: "email", lessons }]);
+  const response = email({ closing: part("Cheers,", "profile"), sender: part("Riley", "profile") });
+  s.output(JSON.stringify(response));
+  const request = "Write an email confirming availability.";
+  const personal = await buildDraftRequest({ voiceId: "self", format: "email", request });
+  assert.ok(personal.systemPrompt.includes(lessons[0]));
+  assert.equal((await generateText(personal)).text, "Tuesday works.\n\nCheers,\nRiley");
+
+  const other = await buildDraftRequest({ voiceId: "author:other", format: "email", request });
+  assert.ok(!other.systemPrompt.includes(lessons[0]));
+  s.output(JSON.stringify(email({ ...response, sender: part("Avery", "profile") })));
+  await assert.rejects(generateText(other), /identity not supported/);
+});
+
 test("body-only email revision preserves edited greeting and signature but still rejects placeholders", async (t) => {
   const s = setup(t, [{ id: "own", kind: "sent", voiceId: "self", format: "email", content: "Hey Jo!\n\nI’ll send it.\n\nBest,\nRiley" }]);
   const canvas = "Dear Taylor,\n\nI can send the full document tomorrow.\n\nRegards,\nAlex Morgan Jr.";

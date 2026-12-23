@@ -52,11 +52,11 @@ export async function buildDraftRequest(opts: {
   const samples = await hydrateSamples(metas.filter((s) => (s.voiceId ?? "self") === voiceId));
   const scoped = readScopedProfile(voiceId, samples);
   const examples = draftExamples(samples, format);
+  const { guidance, lessons } = draftingGuidance(corrections, { voiceId, format });
   const emailRevision = format === "email" && !selection && Boolean(canvas.trim());
-  const emailIdentity = format === "email" && !selection && !emailRevision ? inferEmailIdentity(examples, voiceId) : undefined;
+  const emailIdentity = format === "email" && !selection && !emailRevision ? inferEmailIdentity(examples, voiceId, lessons) : undefined;
   const evidence = [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))];
   const styleRates = voicePatternRates(evidence);
-  const { guidance, lessons } = draftingGuidance(corrections, { voiceId, format });
   const legacyCore = profile && (profile.userEdited || (samples.length > 0 && !isProfileStale(profile, samples)))
     ? profile.profile : undefined;
   const systemPrompt = scopedSystemPrompt({
