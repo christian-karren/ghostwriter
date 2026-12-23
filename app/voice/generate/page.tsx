@@ -14,7 +14,7 @@ import { draftVoiceOptions } from "../_lib/profileLibrary.mjs";
 import { diffRevision } from "../_lib/revisionDiff.mjs";
 import { hydrateSamples } from "../_lib/storage";
 import { scrubForFormat } from "../_lib/styleGuard";
-import { acceptSuggestion, discardSuggestion, exportName, submitDraft } from "../_lib/studioState";
+import { acceptSuggestion, cancelDraftSubmission, discardSuggestion, exportName, submitDraft } from "../_lib/studioState";
 import type { CanvasSelection, Sample, WritingFormat } from "../_lib/types";
 import { countWords } from "../_lib/words";
 import { ComposerTools } from "../_components/ComposerTools";
@@ -51,7 +51,7 @@ export default function WritingStudio() {
   const composer = useRef<HTMLTextAreaElement>(null);
   const upload = useRef<HTMLInputElement>(null);
   const transcript = useRef<HTMLDivElement>(null);
-  const abortControllerRef = useRef<AbortController | null>(null);
+  const activeRequest = useRef<{ controller: AbortController; cancelSubmission: () => void } | null>(null);
   const requestSeqRef = useRef(0);
   const uploadInFlight = useRef(false);
 
@@ -85,16 +85,18 @@ export default function WritingStudio() {
   ) : null, [suggestion]);
 
   function cancelRequest() {
-    if (!abortControllerRef.current) return;
+    const request = activeRequest.current;
+    if (!request) return;
     requestSeqRef.current++;
-    abortControllerRef.current.abort();
-    abortControllerRef.current = null;
+    request.controller.abort();
+    request.cancelSubmission();
+    activeRequest.current = null;
     setBusyId(null);
     setFeedback("Canceled. Your text is unchanged.");
   }
 
   async function requestDraft(instruction?: string) {
-    if (!draft || abortControllerRef.current || uploadInFlight.current) return;
+    if (!draft || activeRequest.current || uploadInFlight.current) return;
     const request = (instruction ?? draft.composer).trim();
     if (!request) { composer.current?.focus(); return; }
     const snapshot = draft;
@@ -106,7 +108,11 @@ export default function WritingStudio() {
     const pending = requests;
     pending.set(snapshot.id, controller);
     const isCurrent = () => seq === requestSeqRef.current && !controller.signal.aborted && pending.get(snapshot.id) === controller;
-    abortControllerRef.current = controller;
+    activeRequest.current = { controller, cancelSubmission: () => {
+      if (pending.get(snapshot.id) === controller) {
+        edit(snapshot.id, (current) => cancelDraftSubmission(current, snapshot));
+      }
+    } };
     const voiceName = draftVoiceOptions(samples, draft.voiceId).find((voice) => voice.id === draft.voiceId)?.name ?? "My voice";
     setProgress(snapshot.canvas ? "Revising draft…" : `Writing in ${voiceName}…`);
     setBusyId(draft.id); setError(""); setFeedback("");
@@ -136,7 +142,7 @@ export default function WritingStudio() {
       if (isCurrent() && !isAbortError(error)) setError(error instanceof Error ? error.message : String(error));
     } finally {
       if (pending.get(snapshot.id) === controller) pending.delete(snapshot.id);
-      if (abortControllerRef.current === controller) { abortControllerRef.current = null; setBusyId(null); }
+      if (activeRequest.current?.controller === controller) { activeRequest.current = null; setBusyId(null); }
     }
   }
 

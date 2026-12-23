@@ -118,6 +118,15 @@ export function unsentBriefTitle(draft: StudioDraft): string | null {
   return titleFrom(draft.composer) || (draft.context.length ? wellFormedTitle(draft.context[0].name.trim()) || "Attached notes" : null);
 }
 
+export function searchUnsentBriefs(drafts: StudioDraft[], search: string) {
+  const query = search.toLowerCase();
+  return drafts.flatMap((draft) => {
+    const title = unsentBriefTitle(draft);
+    const text = draft.composer.replace(/\s+/g, " ").toLowerCase();
+    return title && (title.toLowerCase().includes(query) || text.includes(query)) ? [{ draft, title }] : [];
+  });
+}
+
 /** New opens the saved composer before allocating another hidden draft. */
 export function createOrResumeDraft(state: StudioState): StudioState {
   const unsent = state.drafts.filter((draft) => !isConversation(draft));
@@ -141,6 +150,14 @@ export function submitDraft(draft: StudioDraft, request: string): StudioDraft {
   return { ...draft, submittedAt: draft.submittedAt ?? now, updatedAt: now,
     title: !draft.title.trim() || draft.title === "Untitled draft"
       ? titleFrom(request) : wellFormedTitle(draft.title) };
+}
+
+export function cancelDraftSubmission(draft: StudioDraft, beforeSubmission: StudioDraft): StudioDraft {
+  if (isConversation(beforeSubmission) || draft.submittedAt === undefined ||
+      draft.turns.length || draft.canvas.trim() || draft.suggestion) return draft;
+  const brief = { ...draft, title: beforeSubmission.title };
+  delete brief.submittedAt;
+  return brief;
 }
 
 export const STUDIO_STARTERS: { format: WritingFormat; instruction: string }[] = [

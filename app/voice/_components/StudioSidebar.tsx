@@ -7,7 +7,7 @@ import { useMobileNav } from "./MobileNav";
 import { useStudio } from "./StudioProvider";
 import { useData } from "../_lib/DataProvider";
 import { listVoices, readGeneration } from "../_lib/storage";
-import { conversationTitle, isConversation, newDraft, titleFrom, unsentBriefTitle, type StudioDraft } from "../_lib/studioState";
+import { conversationTitle, isConversation, newDraft, searchUnsentBriefs, titleFrom, type StudioDraft } from "../_lib/studioState";
 import { detectFormat } from "../_lib/sampleImport.mjs";
 import { Icon, IconButton } from "./Icon";
 
@@ -25,10 +25,7 @@ export function StudioSidebar() {
   const profiles = pathname?.startsWith("/voice/profiles");
   const [voices, setVoices] = useState([{ id: "self", name: "My voice" }]);
   const drafts = studio.state?.drafts.filter((d) => isConversation(d) && conversationTitle(d).toLowerCase().includes(search.toLowerCase())) ?? [];
-  const briefs = studio.state?.drafts.flatMap((draft) => {
-    const title = unsentBriefTitle(draft);
-    return title && title.toLowerCase().includes(search.toLowerCase()) ? [{ draft, title }] : [];
-  }) ?? [];
+  const briefs = searchUnsentBriefs(studio.state?.drafts ?? [], search);
   useEffect(() => { setSearch(""); }, [profiles]);
   useEffect(() => {
     let current = true;
