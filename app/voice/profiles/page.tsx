@@ -9,7 +9,7 @@ import { useStudio } from "../_components/StudioProvider";
 import { inputClass, textareaClass } from "../_components/ui";
 import { useData } from "../_lib/DataProvider";
 import { extractVoiceProfile, invalidateScopedProfile, readScopedProfile, refreshScopedProfile } from "../_lib/profile";
-import { profileDraftFormat, profileHref, profileIds, profileName, readinessSummary } from "../_lib/profileLibrary.mjs";
+import { profileDraftFormat, profileHref, profileIds, profileName, readinessSummary, sourceChangedForAnalysis } from "../_lib/profileLibrary.mjs";
 import { FORMATS, isProfileStale, sampleFormat } from "../_lib/scopedVoice.mjs";
 import { deleteCorrection, deleteSample, hydrateSamples, loadProfile, loadSamples, readSample, saveProfile, updateSample } from "../_lib/storage";
 import { newDraft } from "../_lib/studioState";
@@ -139,13 +139,14 @@ function Documents({ voiceId, sources, importing, openId, setOpenId }: {
           </button>
           <IconButton disabled={removing} label={`Remove ${source.name}`} icon="trash" onClick={() => void remove(source)} />
         </div>
-        {openId === source.id && <SourceEditor id={source.id} voiceId={voiceId} />}
+        {openId === source.id && <SourceEditor source={source} voiceId={voiceId} />}
       </li>;
     })}</ul> : <div className="profiles-empty"><h2>No documents yet</h2></div>}
   </section>;
 }
 
-function SourceEditor({ id, voiceId }: { id: string; voiceId: string }) {
+function SourceEditor({ source, voiceId }: { source: SampleMeta; voiceId: string }) {
+  const { id } = source;
   const { refreshSamples } = useData();
   const [sample, setSample] = useState<Sample>();
   const [loading, setLoading] = useState(true);
@@ -166,8 +167,8 @@ function SourceEditor({ id, voiceId }: { id: string; voiceId: string }) {
       event.preventDefault();
       setLoading(true); setError(""); setNotice("");
       try {
-        await updateSample(id, { name: sample.name.trim(), format: sampleFormat(sample), text: sample.extractedPath ? undefined : sample.content });
-        invalidateScopedProfile(voiceId);
+        const updated = await updateSample(id, { name: sample.name.trim(), format: sampleFormat(sample), text: sample.extractedPath ? undefined : sample.content });
+        if (sourceChangedForAnalysis(source, updated)) invalidateScopedProfile(voiceId);
         await refreshSamples();
         setNotice("Changes saved.");
       } catch (error) { setError(errorText(error)); }

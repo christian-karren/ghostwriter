@@ -1,4 +1,4 @@
-import { FORMATS, sampleFormat } from "./scopedVoice.mjs";
+import { FORMATS, profileFingerprint, sampleFormat } from "./scopedVoice.mjs";
 
 /** @param {string} voiceId */
 export function profileName(voiceId) {
@@ -28,6 +28,11 @@ export function profileHref(voiceId, tab) {
 export function profileDraftFormat(sources) {
   const available = new Set(sources.map(sampleFormat));
   return FORMATS.find((format) => available.has(format)) ?? "email";
+}
+
+/** @param {import("./types").SampleMeta} before @param {import("./types").SampleMeta} after */
+export function sourceChangedForAnalysis(before, after) {
+  return profileFingerprint([before]) !== profileFingerprint([after]);
 }
 
 /** @param {Parameters<typeof sampleFormat>[0][]} sources */
