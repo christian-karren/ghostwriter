@@ -96,6 +96,24 @@ pub async fn append(root: &DataRoot, c: Correction) -> AppResult<Correction> {
 
 pub async fn delete(root: &DataRoot, id: &str) -> AppResult<()> {
     let path = find_path_by_id(root, id).await?;
-    tokio::fs::remove_file(&path).await.ok();
+    remove_correction_file(&path).await
+}
+
+async fn remove_correction_file(path: &std::path::Path) -> AppResult<()> {
+    tokio::fs::remove_file(path).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn correction_deletion_surfaces_filesystem_errors() {
+        let dir = std::env::temp_dir().join(format!("ghostwriter-correction-{}", uuid::Uuid::now_v7()));
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let result = remove_correction_file(&dir).await;
+        tokio::fs::remove_dir(&dir).await.unwrap();
+        assert!(matches!(result, Err(AppError::Io(_))));
+    }
 }

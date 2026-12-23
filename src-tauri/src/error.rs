@@ -26,6 +26,9 @@ pub enum AppError {
     #[error("{0}")]
     Proxy(String),
 
+    #[error("generation_cancelled")]
+    GenerationCancelled,
+
     #[error("user edited file conflict: {0}")]
     UserEdited(String),
 }

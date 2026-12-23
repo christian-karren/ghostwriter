@@ -41,6 +41,16 @@ async fn remove_openai_key() -> AppResult<()> {
 }
 
 #[tauri::command]
+fn register_generate_text(requests: State<'_, proxy::GenerationRequests>) -> String {
+    requests.register()
+}
+
+#[tauri::command]
+fn cancel_generate_text(requests: State<'_, proxy::GenerationRequests>, request_id: String) {
+    requests.cancel(&request_id);
+}
+
+#[tauri::command]
 async fn generate_text(
     app: AppHandle,
     client: State<'_, reqwest::Client>,
@@ -48,25 +58,42 @@ async fn generate_text(
     input: openai::GenerateInput,
     operation: Option<String>,
     device_id: Option<String>,
+    requests: State<'_, proxy::GenerationRequests>,
+    request_id: Option<String>,
 ) -> AppResult<openai::GenerateResult> {
-    let key = if cfg!(target_os = "macos") {
-        secrets::openai_key()?
+    requests.run(request_id.as_deref(), async {
+        let key = drafting_key()?;
+        proxy::dispatch_generate(
+            key,
+            |api_key, validated| async move {
+                let ledger = root(&app).await?.0.join("openai-usage.json");
+                openai::generate(&client, &ledger, &api_key, validated).await
+            },
+            &proxy_client,
+            proxy::configured_base_url(),
+            operation.as_deref(),
+            device_id.as_deref(),
+            input,
+        )
+        .await
+    }).await
+}
+
+fn drafting_key() -> AppResult<Option<String>> {
+    if cfg!(target_os = "macos") {
+        secrets::openai_key()
     } else {
-        None
-    };
-    proxy::dispatch_generate(
-        key,
-        |api_key, validated| async move {
-            let ledger = root(&app).await?.0.join("openai-usage.json");
-            openai::generate(&client, &ledger, &api_key, validated).await
-        },
-        &proxy_client,
-        proxy::configured_base_url(),
-        operation.as_deref(),
-        device_id.as_deref(),
-        input,
-    )
-    .await
+        Ok(None)
+    }
+}
+
+#[tauri::command]
+async fn check_drafting_readiness(
+    proxy_client: State<'_, proxy::ProxyClient>,
+    device_id: Option<String>,
+) -> AppResult<proxy::DraftingReadiness> {
+    let has_key = drafting_key()?.is_some();
+    Ok(proxy::check_readiness(has_key, &proxy_client, proxy::configured_base_url(), device_id.as_deref()).await)
 }
 
 #[tauri::command]
@@ -180,6 +207,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(openai::client().expect("failed to initialize OpenAI HTTP client"))
         .manage(proxy::ProxyClient::new().expect("failed to initialize Ghostwriter proxy HTTP client"))
+        .manage(proxy::GenerationRequests::default())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -209,7 +237,10 @@ pub fn run() {
             has_openai_key,
             save_openai_key,
             remove_openai_key,
+            register_generate_text,
+            cancel_generate_text,
             generate_text,
+            check_drafting_readiness,
             list_samples,
             read_sample,
             add_sample,
