@@ -55,16 +55,26 @@ test("proposes both a one-word edit and a substantial revision, but not whitespa
   assert.equal(small.before, "weekend");
   assert.equal(small.after, "Saturday");
   assert.match(small.rule, /Prefer “Saturday” to “weekend”/);
-  assert.match(proposeEditPreference(draft, join(argument, setup), "blog").summary, /larger revision/);
+  assert.match(proposeEditPreference(draft, join(argument, setup), "blog").summary, /reordered paragraphs/);
   for (const [before, after] of [[draft, draft], [draft, ` ${draft.replaceAll("\n", "\r\n").replace("used to", "used  to")}  `], [draft, ""], ["   ", draft]]) {
     assert.equal(hasEditableChange(before, after), false);
     assert.equal(proposeEditPreference(before, after, "email"), null);
   }
 });
 
-test("larger edits offer standalone rules for a measurable change, or leave the rule blank", () => {
+test("a paragraph reorder leaves the rule to the writer in either direction", () => {
+  for (const [first, second] of [[setup, argument], [argument, setup], ["Main point.", "Background."]]) {
+    assert.deepEqual(proposeEditPreference(join(first, second), join(second, first), "blog"), {
+      summary: "You reordered paragraphs.",
+      rule: "",
+      before: `${first} ${second}`,
+      after: `${second} ${first}`,
+    });
+  }
+});
+
+test("larger edits offer a standalone rule for shorter drafts, or leave it blank", () => {
   const draft = join(setup, argument);
-  assert.equal(proposeEditPreference(draft, join(argument, setup), "blog").rule, "Lead with the main point before background context.");
   assert.equal(proposeEditPreference(draft, argument, "blog").rule, "Keep similar drafts more concise and cut extra setup.");
   const unrelated = "Staff at the library now host two regular events for young readers and one for parents visiting after school.";
   assert.equal(proposeEditPreference(draft, unrelated, "blog").rule, "");
