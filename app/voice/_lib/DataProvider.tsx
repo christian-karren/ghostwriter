@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { clearStaleDerivedProfile, isProfileStale } from "./profile";
+import { isProfileStale, syncDerivedProfile } from "./profile";
 import {
   listGenerations,
   loadCorrections,
@@ -63,7 +63,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
   const refreshSamples = useCallback(async () => {
     const [nextSamples, currentProfile] = await Promise.all([loadSamples(), loadProfile()]);
     setSamples(nextSamples);
-    if (await clearStaleDerivedProfile(currentProfile, nextSamples, saveProfile)) await refreshProfile();
+    if (await syncDerivedProfile(currentProfile, nextSamples, saveProfile)) await refreshProfile();
     else setProfile(currentProfile);
   }, [refreshProfile]);
   const refreshCorrections = useCallback(async () => {
@@ -80,7 +80,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     ]);
     setSamples(s);
     setSettings(set);
-    if (await clearStaleDerivedProfile(p, s, saveProfile)) await refreshProfile();
+    if (await syncDerivedProfile(p, s, saveProfile)) await refreshProfile();
     else setProfile(p);
     setCorrections(c);
     setGenerations(g);

@@ -21,15 +21,22 @@ export function invalidateScopedProfile(voiceId: VoiceId, { preserveCompleted = 
   } catch {}
 }
 
-export async function clearStaleDerivedProfile(
+export async function syncDerivedProfile(
   profile: VoiceProfile | null,
   samples: SampleMeta[],
   save: (profile: VoiceProfile, force: boolean) => Promise<void>,
 ) {
-  const hasPersonalSources = samples.some((sample) => (sample.voiceId ?? "self") === "self");
-  if (!hasPersonalSources) invalidateScopedProfile("self");
-  if (!profile || profile.userEdited || (hasPersonalSources && !isProfileStale(profile, samples))) return false;
-  await save({ profile: "", sampleIds: [], generatedAt: 0, model: "", sampleFingerprint: "" }, false);
+  const ownSamples = samples.filter((sample) => (sample.voiceId ?? "self") === "self");
+  if (!ownSamples.length) invalidateScopedProfile("self");
+  if (profile?.userEdited || (profile && ownSamples.length && !isProfileStale(profile, ownSamples))) return false;
+  const scoped = ownSamples.length ? readScopedProfile("self", ownSamples) : undefined;
+  if (scoped?.core.trim()) {
+    await save(derivedProfile(scoped.core, ownSamples), false);
+  } else if (profile) {
+    await save({ profile: "", sampleIds: [], generatedAt: 0, model: "", sampleFingerprint: "" }, false);
+  } else {
+    return false;
+  }
   return true;
 }
 
@@ -105,8 +112,12 @@ export async function extractVoiceProfile(opts: {
   }
 
   const result = await refreshScopedProfile("self", samples);
+  return derivedProfile(result.core, samples);
+}
+
+function derivedProfile(core: string, samples: SampleMeta[]): VoiceProfile {
   return {
-    profile: result.core,
+    profile: core,
     sampleIds: samples.map((s) => s.id),
     generatedAt: Date.now(),
     model: "gpt-4.1-mini",
