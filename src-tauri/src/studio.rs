@@ -244,9 +244,8 @@ async fn read_files(root: &DataRoot) -> AppResult<(StudioRead, Option<Metadata>)
     read_library(&active_library(root).await?).await
 }
 
-async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metadata>)> {
-    let mut recovered = false;
-    let Some(meta) = recover(
+async fn read_metadata(library: &Library, recovered: &mut bool) -> AppResult<Option<Metadata>> {
+    let meta = recover(
         &library.studio_meta(),
         &library.studio_last_good_dir().join("state.json"),
         |meta| {
@@ -255,13 +254,24 @@ async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metada
                     .committed_revision
                     .map_or(true, |rev| meta.revision == rev)
         },
-        &mut recovered,
+        recovered,
     )
-    .await?
-    else {
-        if library.committed_revision.is_some() {
-            return Err(invalid("committed studio metadata is missing"));
-        }
+    .await?;
+    if meta.is_none() && library.committed_revision.is_some() {
+        return Err(invalid("committed studio metadata is missing"));
+    }
+    Ok(meta)
+}
+
+fn observed_revision(meta: &Metadata, recovered: bool) -> AppResult<u64> {
+    meta.revision
+        .checked_add(if recovered { 2 } else { 0 })
+        .ok_or_else(|| invalid("revision overflow"))
+}
+
+async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metadata>)> {
+    let mut recovered = false;
+    let Some(meta) = read_metadata(library, &mut recovered).await? else {
         return Ok((
             StudioRead {
                 state: None,
@@ -288,10 +298,7 @@ async fn read_library(library: &Library) -> AppResult<(StudioRead, Option<Metada
     if recovered_metadata {
         drafts.extend(unindexed_live_drafts(library, &meta.draft_ids).await?);
     }
-    let revision = meta
-        .revision
-        .checked_add(if recovered { 2 } else { 0 })
-        .ok_or_else(|| invalid("revision overflow"))?;
+    let revision = observed_revision(&meta, recovered)?;
     Ok((
         StudioRead {
             state: Some(StudioState {
@@ -444,7 +451,12 @@ async fn save_with_commit<F: Future<Output = std::io::Result<()>>>(
         }
         Ok((snapshot, meta)) => (snapshot.revision, meta, snapshot.state),
         Err(_) if matches!(mode, SaveMode::Restore) => {
-            (library.committed_revision.unwrap_or(0), None, None)
+            let mut recovered = false;
+            let revision = match read_metadata(&library, &mut recovered).await {
+                Ok(Some(meta)) => observed_revision(&meta, recovered)?,
+                _ => library.committed_revision.unwrap_or(0),
+            };
+            (revision, None, None)
         }
         Err(error) => return Err(error),
     };
@@ -830,6 +842,45 @@ pub(crate) mod tests {
         assert_eq!(read(&root).await.unwrap().state, Some(edited));
         assert!(!draft_file.exists());
         assert!(!root.studio_meta().exists());
+        tokio::fs::remove_dir_all(&root.0).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn restoring_an_unreadable_legacy_draft_invalidates_its_open_editor() {
+        let root = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        write_atomic_string(
+            &root.studio_meta(),
+            &json!({
+                "version": 1, "activeId": "a", "draftIds": ["a"], "jobs": [], "revision": 1
+            })
+            .to_string(),
+        )
+        .await
+        .unwrap();
+        let draft_file = root.studio_drafts_dir().join("a.json");
+        let stale = snapshot("my open draft");
+        write_atomic_string(
+            &draft_file,
+            &serde_json::to_string(&stale.drafts[0]).unwrap(),
+        )
+        .await
+        .unwrap();
+        let stale_revision = read(&root).await.unwrap().revision;
+        write_atomic_string(&draft_file, "{").await.unwrap();
+        assert!(read(&root).await.is_err());
+        let restored = snapshot("from a backup");
+        {
+            let _lock = lock(&root).await.unwrap();
+            restore_locked(&root, &restored).await.unwrap();
+        }
+        let snapshot = read(&root).await.unwrap();
+        assert_eq!(snapshot.revision, stale_revision + 1);
+        assert!(write(&root, &stale, Some(stale_revision))
+            .await
+            .unwrap_err()
+            .to_string()
+            .starts_with("CONFLICT:"));
+        assert_eq!(read(&root).await.unwrap().state, Some(restored));
         tokio::fs::remove_dir_all(&root.0).await.unwrap();
     }
 
