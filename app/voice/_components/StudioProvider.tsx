@@ -44,17 +44,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const learning = useRef(false);
   const { refreshCorrections } = useData();
 
-  const persist = useCallback((next: StudioState) => {
+  const persist = useCallback((next: StudioState, durable = false) => {
     const generation = ++saveGeneration.current;
     setSaveStatus("saving");
-    pendingSave.current = pendingSave.current.then(async () => {
-      if (generation !== saveGeneration.current) return;
+    const saving = pendingSave.current.then(async () => {
+      if (!durable && generation !== saveGeneration.current) return false;
       const result = await saveStudioSnapshot(studioStorage(), next, revision.current);
       if (result.status === "saved") revision.current = result.revision;
-      if (generation !== saveGeneration.current) return;
-      setSaveError(result.status === "unsaved" ? result.error : "");
-      setSaveStatus(result.status);
+      if (generation === saveGeneration.current) {
+        setSaveError(result.status === "unsaved" ? result.error : "");
+        setSaveStatus(result.status);
+      }
+      return result.status === "saved";
     });
+    pendingSave.current = saving.then(() => undefined);
+    return saving;
   }, []);
 
   const change = useCallback((fn: (state: StudioState) => StudioState) => {
