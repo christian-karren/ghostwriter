@@ -2,7 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { draftingGuidance } from "../app/voice/_lib/correctionMemory.mjs";
 import { createConfirmedPreferenceSaver } from "../app/voice/_lib/correctionQueue.mjs";
-import { acceptSuggestion, conversationTitle, createOrResumeDraft, discardSuggestion, dismissLearningJob, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, proposeEditForDraft, purgeLearningJob, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, unsentBriefTitle, withStarter } from "../app/voice/_lib/studioState.ts";
+import { acceptSuggestion, conversationTitle, createOrResumeDraft, discardSuggestion, dismissLearningJob, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, proposeEditForDraft, purgeLearningJob, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, titleFrom, unsentBriefTitle, withStarter } from "../app/voice/_lib/studioState.ts";
+import { createStudioStorage } from "../app/voice/_lib/studioStorage.ts";
 import type { Correction } from "../app/voice/_lib/types";
 
 test("New draft recovers unsent notes and attachments without exposing placeholder rows", () => {
@@ -84,6 +85,44 @@ test("legacy generated and manual drafts remain discoverable without placeholder
   assert.equal(isConversation(manual), true);
   assert.equal(conversationTitle(manual), "My saved writing with more text");
   assert.equal(conversationTitle({ ...manual, title: "My custom title" }), "My custom title");
+});
+
+test("shortened studio titles keep the whole emoji at the title boundary", () => {
+  const title = "a".repeat(64) + "😀";
+  const prompt = title + " and more";
+  const draft = newDraft();
+  const submitted = submitDraft(draft, prompt);
+  assert.equal(submitted.title, title);
+  assert.equal(new TextDecoder().decode(new TextEncoder().encode(submitted.title)), title);
+  assert.equal(titleFrom(prompt), title);
+  assert.equal(unsentBriefTitle({ ...draft, composer: prompt }), title);
+  assert.equal(conversationTitle({ ...draft, canvas: prompt }), title);
+  assert.equal(submitDraft(draft, "Broken \ud800 title").title, "Broken \ufffd title");
+});
+
+test("existing lone surrogates in a title are repaired on load and before the library is written", async () => {
+  const state = emptyStudio();
+  const draft = state.drafts[0];
+  draft.title = "Keep 😀 \ud800 and \udc00";
+  draft.canvas = "Do not change the draft.";
+  const other = { ...newDraft(), title: "Another 😀 draft" };
+  state.drafts.push(other);
+  const expected = { ...state, drafts: [{ ...draft, title: "Keep 😀 \ufffd and \ufffd" }, other] };
+  const raw = JSON.stringify(state);
+  assert.deepEqual(parseStudio(raw), expected);
+  assert.equal(draft.title, "Keep 😀 \ud800 and \udc00");
+
+  const writes: unknown[] = [];
+  const storage = createStudioStorage({
+    local: () => ({ getItem: () => null, setItem() {}, removeItem() {} }),
+    async native<T>(command: string, args?: Record<string, unknown>) {
+      assert.equal(command, "write_studio");
+      writes.push(JSON.parse(JSON.stringify(args)));
+      return 2 as T;
+    },
+  });
+  assert.equal(await storage.write(state, 1), 2);
+  assert.deepEqual(writes, [{ state: expected, expectedRevision: 1 }]);
 });
 
 test("deleting a draft frees its stored text and jobs without losing another draft", () => {
@@ -338,4 +377,11 @@ test("export names are safe, readable and don't contain path separators", () => 
   assert.equal(exportName("../../A note: for tomorrow?"), "A-note-for-tomorrow.md");
   assert.equal(exportName(""), "ghostwriter-draft.md");
   assert.equal(exportName("日本語の文章"), "日本語の文章.md");
+});
+
+test("export names keep a supplementary Unicode letter at the length boundary", () => {
+  const prefix = "a".repeat(69);
+  const filename = exportName(prefix + "\ud800𐐀rest");
+  assert.equal(filename, prefix + "𐐀.md");
+  assert.equal(new TextDecoder().decode(new TextEncoder().encode(filename)), filename);
 });

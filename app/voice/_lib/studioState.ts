@@ -75,6 +75,25 @@ export function formatBackupFilename(now = new Date()): string {
   return `ghostwriter-backup-${now.toISOString().slice(0, 10)}.json`;
 }
 
+function wellFormedTitle(title: string): string {
+  return title.replace(/\p{Surrogate}/gu, "\ufffd");
+}
+
+function shortenTitle(title: string, limit: number): string {
+  return wellFormedTitle(Array.from(title).slice(0, limit).join(""));
+}
+
+export function titleFrom(text: string): string {
+  return shortenTitle(text.replace(/\s+/g, " ").trim(), 65);
+}
+
+export function normalizeStudioTitles(state: StudioState): StudioState {
+  return { ...state, drafts: state.drafts.map((draft) => {
+    const title = wellFormedTitle(draft.title);
+    return title === draft.title ? draft : { ...draft, title };
+  }) };
+}
+
 export function newDraft(format: WritingFormat = "email"): StudioDraft {
   return {
     id: crypto.randomUUID(), title: "Untitled draft", format, voiceId: "self",
@@ -96,8 +115,7 @@ export function isConversation(draft: StudioDraft): boolean {
 /** Saved briefs are recoverable separately, without naming a conversation before submission. */
 export function unsentBriefTitle(draft: StudioDraft): string | null {
   if (isConversation(draft)) return null;
-  const notes = draft.composer.replace(/\s+/g, " ").trim();
-  return notes.slice(0, 65) || (draft.context.length ? draft.context[0].name.trim() || "Attached notes" : null);
+  return titleFrom(draft.composer) || (draft.context.length ? wellFormedTitle(draft.context[0].name.trim()) || "Attached notes" : null);
 }
 
 /** New opens the saved composer before allocating another hidden draft. */
@@ -110,10 +128,10 @@ export function createOrResumeDraft(state: StudioState): StudioState {
 }
 
 export function conversationTitle(draft: StudioDraft): string {
-  const title = draft.title.trim();
+  const title = wellFormedTitle(draft.title.trim());
   if (title && title !== "Untitled draft") return title;
   const text = draft.turns.find((turn) => turn.role === "user")?.content || draft.canvas;
-  return text.replace(/\s+/g, " ").trim().slice(0, 65) || "Saved writing";
+  return titleFrom(text) || "Saved writing";
 }
 
 /** Persist the name at submission, even if generation is slow or fails. */
@@ -122,7 +140,7 @@ export function submitDraft(draft: StudioDraft, request: string): StudioDraft {
   const now = Date.now();
   return { ...draft, submittedAt: draft.submittedAt ?? now, updatedAt: now,
     title: !draft.title.trim() || draft.title === "Untitled draft"
-      ? request.replace(/\s+/g, " ").trim().slice(0, 65) : draft.title };
+      ? titleFrom(request) : wellFormedTitle(draft.title) };
 }
 
 export const STUDIO_STARTERS: { format: WritingFormat; instruction: string }[] = [
@@ -189,7 +207,7 @@ export function parseStudio(raw: string | null): StudioState {
     throw new Error("Your saved studio could not be opened. Its data has been kept intact. Export a recovery copy before clearing site data.");
   }
   if (!state.drafts.some((d) => d.id === state.activeId)) state.activeId = state.drafts[0].id;
-  return state;
+  return normalizeStudioTitles(state);
 }
 
 export function suggestionText(suggestion: DraftSuggestion): string {
@@ -271,5 +289,6 @@ export function dismissLearningJob(state: StudioState, jobId: string): StudioSta
 }
 
 export function exportName(title: string): string {
-  return (title.replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s+/g, "-").slice(0, 70) || "ghostwriter-draft") + ".md";
+  const basename = title.replace(/[^\p{L}\p{N}\s_-]/gu, "").trim().replace(/\s+/g, "-");
+  return (shortenTitle(basename, 70) || "ghostwriter-draft") + ".md";
 }
