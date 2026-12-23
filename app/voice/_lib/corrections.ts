@@ -2,7 +2,7 @@
 
 import { generateText } from "./openai";
 import { skipSourceLedCorrections } from "./correctionMemory.mjs";
-import { createCorrectionQueue } from "./correctionQueue.mjs";
+import { createConfirmedPreferenceSaver, createCorrectionQueue } from "./correctionQueue.mjs";
 import {
   appendCorrection,
   loadCorrections,
@@ -11,6 +11,17 @@ import {
 import type { Correction, VoiceId, WritingFormat } from "./types";
 
 export { shouldLearnFromEdit } from "./learnFromEdit.mjs";
+
+export const preferenceScopes = {
+  email: { label: "Email", plural: "emails" },
+  tweet: { label: "Tweet", plural: "tweets" },
+  blog: { label: "Blog", plural: "blog posts" },
+} satisfies Record<WritingFormat, { label: string; plural: string }>;
+
+export const saveConfirmedPreference = createConfirmedPreferenceSaver({
+  read: loadCorrections,
+  append: appendCorrection,
+});
 
 const EXTRACT_SYSTEM = `You are analyzing a writer's correction to an AI draft. Your job is to extract concrete, actionable style lessons that a future model can apply when writing for this user.
 

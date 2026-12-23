@@ -51,3 +51,62 @@ export function shouldLearnFromEdit(draft, final) {
   const moved = movedWords(paragraphs(draft), paragraphs(final));
   return moved >= 3 && moved / total > 0.1;
 }
+
+/** @param {string} draft @param {string} final */
+export function hasEditableChange(draft, final) {
+  const before = words(draft).join(" ");
+  const after = words(final).join(" ");
+  return !!before && !!after && before !== after;
+}
+
+/** @param {string} value */
+const excerpt = (value) => value.length > 240 ? value.slice(0, 237) + "…" : value;
+
+/** @param {string} draft @param {string} final @param {import("./types").WritingFormat} format */
+export function proposeEditPreference(draft, final, format) {
+  if (!hasEditableChange(draft, final)) return null;
+
+  const oldWords = words(draft);
+  const newWords = words(final);
+  let start = 0;
+  let end = 0;
+  const limit = Math.min(oldWords.length, newWords.length);
+  while (start < limit && oldWords[start] === newWords[start]) start++;
+  while (end < limit - start && oldWords[oldWords.length - 1 - end] === newWords[newWords.length - 1 - end]) end++;
+  const removed = oldWords.slice(start, oldWords.length - end).join(" ");
+  const added = newWords.slice(start, newWords.length - end).join(" ");
+  const before = excerpt(removed);
+  const after = excerpt(added);
+  const isShort = Math.max(words(removed).length, words(added).length) <= 8;
+
+  if (format === "email") {
+    const pleasantry = /^(?:(?:hi|hello|dear|hey)[^\n]*[,!:][ \t]*\n\s*)?((?:i )?hope (?:this finds you well|you(?:['’]re| are) (?:doing )?well)[.!]?(?=\s|$))/i;
+    const original = draft.trim().match(pleasantry)?.[1];
+    if (original && !pleasantry.test(final.trim())) {
+      return { summary: "You removed the opening pleasantry.", rule: "Start future emails with the request instead of an opening pleasantry.", before, after };
+    }
+
+    const signOff = /(?:^|\n)[ \t]*((?:best(?: regards| wishes)?|(?:kind|warm) regards|regards|sincerely|warmly|cheers|thanks|thank you|take care),)[ \t]*(?:\r?\n[^\n]+)?\s*$/i;
+    const oldSignOff = draft.match(signOff)?.[1];
+    const newSignOff = final.match(signOff)?.[1];
+    if (oldSignOff && oldSignOff.toLowerCase() !== newSignOff?.toLowerCase()) {
+      return {
+        summary: newSignOff ? "You changed the email sign-off." : "You removed the email sign-off.",
+        rule: newSignOff ? `Sign off with “${newSignOff}” instead of “${oldSignOff}”.` : `Avoid signing off with “${oldSignOff}”.`,
+        before: isShort ? oldSignOff : before,
+        after: isShort && newSignOff ? newSignOff : after,
+      };
+    }
+  }
+
+  if (isShort && before && after) {
+    return { summary: "You changed the wording.", rule: `Prefer “${after}” to “${before}” in similar contexts.`, before, after };
+  }
+  if (isShort && before) {
+    return { summary: "You cut some wording.", rule: `Avoid using “${before}” when it is not needed.`, before, after };
+  }
+  if (isShort && after) {
+    return { summary: "You added some wording.", rule: `Use wording like “${after}” when it fits the context.`, before, after };
+  }
+  return { summary: "You made a larger revision.", rule: "Prefer the revised structure and wording in similar drafts.", before, after };
+}

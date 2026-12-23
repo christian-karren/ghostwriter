@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { shouldLearnFromEdit } from "../app/voice/_lib/learnFromEdit.mjs";
+import { hasEditableChange, proposeEditPreference, shouldLearnFromEdit } from "../app/voice/_lib/learnFromEdit.mjs";
 
 const setup = "The bookstore used to rely on weekend visitors from the market.";
 const argument = "A mailing list brings those same readers back throughout the week.";
@@ -17,4 +17,38 @@ test("no-op edits and moving a short sign-off do not trigger learning", () => {
   assert.equal(shouldLearnFromEdit(draft, draft.replace("weekend", "Saturday")), false);
   assert.equal(shouldLearnFromEdit(draft, join("Thanks.", setup, argument)), false);
   assert.equal(shouldLearnFromEdit(draft, join(setup, "Instead the store now hosts weekly reading groups.")), true);
+});
+
+test("proposes a direct opening when a small email pleasantry is removed", () => {
+  const body = join("Hi Sam,", setup, argument);
+  const draft = join("Hi Sam,", "I hope this finds you well.", setup, argument);
+  const proposal = proposeEditPreference(draft, body, "email");
+  assert.match(proposal.summary, /removed the opening pleasantry/);
+  assert.match(proposal.rule, /Start future emails with the request/);
+  assert.equal(proposal.before, "I hope this finds you well.");
+  assert.equal(proposal.after, "");
+});
+
+test("proposes specific rules for removing or changing an email sign-off", () => {
+  const draft = join(setup, argument, "Best,\nSam");
+  const removed = proposeEditPreference(draft, join(setup, argument, "Sam"), "email");
+  assert.match(removed.rule, /Avoid signing off with “Best,”/);
+  assert.equal(removed.before, "Best,");
+  assert.equal(removed.after, "");
+  const changed = proposeEditPreference(draft, draft.replace("Best,", "Warmly,"), "email");
+  assert.match(changed.rule, /Sign off with “Warmly,”/);
+  assert.equal(changed.after, "Warmly,");
+});
+
+test("proposes both a one-word edit and a substantial revision, but not whitespace or empty edits", () => {
+  const draft = join(setup, argument);
+  const small = proposeEditPreference(draft, draft.replace("weekend", "Saturday"), "blog");
+  assert.equal(small.before, "weekend");
+  assert.equal(small.after, "Saturday");
+  assert.match(small.rule, /Prefer “Saturday” to “weekend”/);
+  assert.match(proposeEditPreference(draft, join(argument, setup), "blog").summary, /larger revision/);
+  for (const [before, after] of [[draft, draft], [draft, ` ${draft.replaceAll("\n", "\r\n").replace("used to", "used  to")}  `], [draft, ""], ["   ", draft]]) {
+    assert.equal(hasEditableChange(before, after), false);
+    assert.equal(proposeEditPreference(before, after, "email"), null);
+  }
 });

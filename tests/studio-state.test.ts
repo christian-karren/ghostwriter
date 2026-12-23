@@ -1,6 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { acceptSuggestion, conversationTitle, createOrResumeDraft, discardSuggestion, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+import { draftingGuidance } from "../app/voice/_lib/correctionMemory.mjs";
+import { createConfirmedPreferenceSaver } from "../app/voice/_lib/correctionQueue.mjs";
+import { acceptSuggestion, conversationTitle, createOrResumeDraft, discardSuggestion, dismissLearningJob, emptyStudio, exportName, finishDraft, isConversation, newDraft, parseStudio, proposeEditForDraft, purgeLearningJob, removeDraft, STUDIO_STARTERS, submitDraft, suggestionText, withStarter } from "../app/voice/_lib/studioState.ts";
+import type { Correction } from "../app/voice/_lib/types";
 
 test("New draft recovers unsent notes and attachments without exposing placeholder rows", () => {
   let state = emptyStudio();
@@ -156,6 +159,7 @@ test("finish learns manual edits made before and after an agent revision, not th
   const finished = finishDraft(state, draft.id, (a, b) => { pairs.push([a, b]); return a !== b; }, true);
   assert.deepEqual(pairs, [["The first AI draft", "My first edit"], ["The second AI draft", "My final edit"]]);
   assert.equal(finished.jobs.length, 2);
+  assert.deepEqual(finished.jobs.map((job) => job.status), ["proposed", "proposed"]);
   assert.equal(finished.drafts[0].done, true);
 });
 
@@ -174,6 +178,91 @@ test("minor/no-op edits never enqueue paid learning", () => {
   const state = emptyStudio();
   const finished = finishDraft(state, state.activeId, () => false);
   assert.equal(finished.jobs.length, 0);
+});
+
+function editedEmail() {
+  const state = emptyStudio();
+  state.drafts[0].baseline = "Could you send the plans tomorrow?\n\nBest,\nSam";
+  state.drafts[0].canvas = "Could you send the plans tomorrow?\n\nSam";
+  return state;
+}
+
+test("finishing and manually remembering share a proposal for a small personal edit", () => {
+  const state = editedEmail();
+  const finished = finishDraft(state, state.activeId, undefined, true);
+  const [job] = finished.jobs;
+  assert.equal(job.status, "proposed");
+  assert.equal(job.before, "Best,");
+  assert.equal(job.after, "");
+  assert.equal(finished.drafts[0].done, true);
+  assert.equal(proposeEditForDraft(finished, state.activeId), finished);
+  assert.equal(proposeEditForDraft(state, state.activeId).jobs[0].status, "proposed");
+  assert.equal(finishDraft(state, state.activeId, () => false), state);
+  assert.equal(proposeEditForDraft(state, "missing"), state);
+  state.drafts[0].voiceId = "author:other";
+  assert.equal(proposeEditForDraft(state, state.activeId), state);
+  assert.deepEqual(finishDraft(state, state.activeId, undefined, true).jobs, []);
+});
+
+test("Only this draft removes the proposal and leaves the draft document intact", () => {
+  const state = editedEmail();
+  const proposed = proposeEditForDraft(state, state.activeId);
+  const dismissed = dismissLearningJob(proposed, proposed.jobs[0].id);
+  assert.deepEqual(dismissed, state);
+  assert.strictEqual(dismissed.drafts, state.drafts);
+  assert.deepEqual(parseStudio(JSON.stringify(dismissed)).jobs, []);
+});
+
+test("confirmation saves the edited rule only for its scope, and forgetting removes it and a legacy job copy", async () => {
+  const draft = editedEmail();
+  const proposed = finishDraft(draft, draft.activeId);
+  const [job] = proposed.jobs;
+  let corrections: Correction[] = [];
+  const save = createConfirmedPreferenceSaver({
+    read: async () => ({ corrections }),
+    append: async (correction) => { corrections.push(correction); return correction; },
+  });
+  const rule = "Close with my name only.";
+  const options = { ...job, draft: job.before ?? "", rewrite: job.after ?? "", rule: ` ${rule} ` };
+  const { correction } = await save(options);
+  const confirmed = purgeLearningJob(proposed, correction.id);
+  assert.deepEqual(confirmed, draft);
+  assert.equal(correction.draft, "Best,");
+  assert.equal(correction.rewrite, "");
+  assert.equal(correction.voiceId, "self");
+  assert.equal(correction.format, "email");
+  assert.deepEqual(correction.lessons, [rule]);
+  await save(options);
+  assert.equal(corrections.length, 1);
+  assert.deepEqual(draftingGuidance({ corrections, digest: "" }, { voiceId: "self", format: "email" }).lessons, [rule]);
+  for (const [voiceId, format] of [["self", "tweet"], ["self", "blog"], ["author:other", "email"]]) {
+    assert.deepEqual(draftingGuidance({ corrections, digest: "" }, { voiceId, format }).lessons, []);
+  }
+
+  const legacy = { ...confirmed, jobs: [{ ...job, status: "done" as const }] };
+  const recovered = parseStudio(JSON.stringify(legacy));
+  corrections = corrections.filter((entry) => entry.id !== correction.id);
+  const forgotten = purgeLearningJob(recovered, correction.id);
+  assert.deepEqual(forgotten.jobs, []);
+  assert.deepEqual(forgotten.drafts, draft.drafts);
+  assert.deepEqual(draftingGuidance({ corrections, digest: "" }, { voiceId: "self", format: "email" }).lessons, []);
+});
+
+test("empty rules, nonpersonal rules and failed saves do not remove a proposal or create a preference", async (t) => {
+  const draft = editedEmail();
+  const proposed = proposeEditForDraft(draft, draft.activeId);
+  const [job] = proposed.jobs;
+  const read = t.mock.fn(async () => ({ corrections: [] }));
+  const append = t.mock.fn(async () => { throw new Error("Storage unavailable"); });
+  const save = createConfirmedPreferenceSaver({ read, append });
+  await assert.rejects(save({ ...job, rule: " " }), /Enter a preference/);
+  await assert.rejects(save({ ...job, rule: "Prefer shorter sentences.", voiceId: "author:other" }), /Only personal/);
+  assert.equal(read.mock.callCount(), 0);
+  assert.equal(append.mock.callCount(), 0);
+  await assert.rejects(save({ ...job, rule: "Prefer shorter sentences." }), /Storage unavailable/);
+  assert.equal(append.mock.callCount(), 1);
+  assert.deepEqual(proposed.jobs, [job]);
+  assert.strictEqual(proposed.drafts, draft.drafts);
 });
 
 test("studio recovers drafts, pending suggestions, context and jobs without losing text", () => {
