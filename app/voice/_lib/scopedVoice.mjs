@@ -165,11 +165,17 @@ export async function buildScopedProfile(samples, generate, previous, checkpoint
   return { core, formats };
 }
 
+/** @param {Exemplar[]} samples @param {string} query @param {string} format */
+export function draftVoiceExcerpts(samples, query, format) {
+  return retrieveExamples(samples, query, format === "blog" ? 4 : 6)
+    .map((sample) => ({ ...sample, excerpt: format === "blog" ? opening(sample.content, 2850) : excerpt(sample.content) }));
+}
+
 /** @param {{format: string; samples: Exemplar[]; query: string; core?: string; formatProfile?: string; generalGuidance?: string; lessons?: string[]; selection?: boolean}} opts */
 export function scopedSystemPrompt({ format, samples, query, core, formatProfile, generalGuidance, lessons, selection }) {
   const guidance = format === "blog" ? "Write a blog post. Markdown headings and links are allowed." :
     format === "email" ? "Write a plain-text email." : "Write a plain-text post for X, or a thread if requested.";
-  const evidence = retrieveExamples(samples, query, format === "blog" ? 4 : 6);
+  const evidence = draftVoiceExcerpts(samples, query, format);
   return [
     guidance,
     selection
@@ -181,6 +187,6 @@ export function scopedSystemPrompt({ format, samples, query, core, formatProfile
     formatProfile ? `Format voice: ${formatProfile}` : "",
     lessons?.length ? `Revision guidance: ${JSON.stringify(lessons)}` : "",
     generalGuidance ? `General guidance from the user: ${generalGuidance}` : "",
-    `Voice examples: ${JSON.stringify(evidence.map(({ content }) => format === "blog" ? opening(content, 2850) : excerpt(content)))}`,
+    `Voice examples: ${JSON.stringify(evidence.map(({ excerpt }) => excerpt))}`,
   ].filter(Boolean).join("\n\n");
 }
