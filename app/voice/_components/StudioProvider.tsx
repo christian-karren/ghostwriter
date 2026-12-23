@@ -1,6 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { saveConfirmedPreference } from "../_lib/corrections";
 import { useData } from "../_lib/DataProvider";
 import { createOrResumeDraft, dismissLearningJob, exportDraftMarkdown, exportRecoveryJson, finishDraft, proposeEditForDraft,
@@ -34,7 +34,9 @@ type StudioContext = {
 };
 const Context = createContext<StudioContext | null>(null);
 
-export function StudioProvider({ children }: { children: ReactNode }) {
+export type ExitStatus = "saved" | "unsaved" | "quitting";
+
+export function StudioProvider({ children, exitStatus }: { children: ReactNode; exitStatus: RefObject<ExitStatus> }) {
   const [state, setState] = useState<StudioState | null>(null);
   const stateRef = useRef<StudioState | null>(null);
   const [saveError, setSaveError] = useState("");
@@ -49,14 +51,21 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const learning = useRef(false);
   const { refreshCorrections } = useData();
 
+  const markSaved = useCallback(() => {
+    if (exitStatus.current !== "quitting") exitStatus.current = "saved";
+  }, [exitStatus]);
+
   const persist = useCallback((next: StudioState, durable = false) => {
+    if (exitStatus.current === "quitting") return Promise.resolve(false);
     const generation = ++saveGeneration.current;
+    exitStatus.current = "unsaved";
     setSaveStatus("saving");
     const saving = pendingSave.current.then(async () => {
       if (!durable && generation !== saveGeneration.current) return false;
       const result = await saveStudioSnapshot(studioStorage(), next, revision.current);
       if (result.status === "saved") revision.current = result.revision;
       if (generation === saveGeneration.current) {
+        if (result.status === "saved") markSaved();
         setSaveError(result.status === "unsaved" ? result.error : "");
         setSaveStatus(result.status);
       }
@@ -64,16 +73,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     });
     pendingSave.current = saving.then(() => undefined);
     return saving;
-  }, []);
+  }, [exitStatus, markSaved]);
 
   const change = useCallback((fn: (state: StudioState) => StudioState, durable = false) => {
-    if (!stateRef.current) return Promise.resolve(false);
+    if (!stateRef.current || exitStatus.current === "quitting") return Promise.resolve(false);
     const next = fn(stateRef.current);
     if (next === stateRef.current && !durable) return Promise.resolve(false);
     stateRef.current = next;
     setState(next);
     return persist(next, durable);
-  }, [persist]);
+  }, [exitStatus, persist]);
 
   const applySnapshot = useCallback((snapshot: Awaited<ReturnType<ReturnType<typeof studioStorage>["load"]>>) => {
     revision.current = snapshot.revision;
@@ -82,8 +91,9 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     setLoadError("");
     setSaveError("");
     setSaveStatus("saved");
+    markSaved();
     setNotice(snapshot.recoveredFromLastGood ? "Opened the last good copy of your saved writing. Check it before continuing." : "");
-  }, []);
+  }, [markSaved]);
 
   const reloadStudio = useCallback(async () => {
     const generation = saveGeneration.current;
@@ -102,14 +112,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     });
     return () => { mounted = false; };
   }, [applySnapshot]);
-
-  // Warn only when the latest text has not reached durable storage.
-  useEffect(() => {
-    if (saveStatus === "saved") return;
-    const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, [saveStatus]);
 
   async function confirmProposal(jobId: string, rule: string) {
     const job = stateRef.current?.jobs.find((j) => j.id === jobId && j.status === "proposed");

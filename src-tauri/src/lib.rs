@@ -15,7 +15,9 @@ mod settings;
 mod studio;
 mod voice;
 
-use tauri::{AppHandle, State};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{AppError, AppResult};
@@ -204,12 +206,83 @@ async fn open_data_dir(app: AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+#[derive(Default)]
+struct ExitGuard(AtomicBool);
+
+impl ExitGuard {
+    fn needs_confirmation(&self) -> bool {
+        !self.0.load(Ordering::Relaxed)
+    }
+
+    fn confirm_exit(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+fn confirm_exit(app: AppHandle, guard: State<'_, ExitGuard>) {
+    guard.confirm_exit();
+    app.exit(0);
+}
+
+fn request_exit_confirmation(window: &tauri::WebviewWindow) {
+    let _ = window.unminimize();
+    let _ = window.set_focus();
+    let _ = window.emit("studio-exit-requested", ());
+}
+
+#[cfg(target_os = "macos")]
+const QUIT_MENU_ID: &str = "ghostwriter-quit";
+
+#[cfg(target_os = "macos")]
+fn guarded_mac_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+
+    let menu = Menu::default(app)?;
+    let items = menu.items()?;
+    let app_menu = items
+        .first()
+        .and_then(MenuItemKind::as_submenu)
+        .expect("macOS default menu starts with the application submenu");
+    let quit_index = app_menu.items()?.len() - 1;
+    let quit = MenuItem::with_id(
+        app,
+        QUIT_MENU_ID,
+        format!("Quit {}", app.package_info().name),
+        true,
+        Some("Cmd+Q"),
+    )?;
+    // The native terminate: item bypasses Tauri's preventable ExitRequested event.
+    app_menu.remove_at(quit_index)?;
+    app_menu.append(&quit)?;
+    Ok(menu)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(guarded_mac_menu).on_menu_event(|app, event| {
+        if event.id() == QUIT_MENU_ID {
+            app.exit(0);
+        }
+    });
+
+    builder
         .manage(openai::client().expect("failed to initialize OpenAI HTTP client"))
         .manage(proxy::ProxyClient::new().expect("failed to initialize Ghostwriter proxy HTTP client"))
         .manage(proxy::GenerationRequests::default())
+        .manage(ExitGuard::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if let Some(webview) = window.get_webview_window("main").filter(|_| {
+                    window.state::<ExitGuard>().needs_confirmation()
+                }) {
+                    api.prevent_close();
+                    request_exit_confirmation(&webview);
+                }
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -243,6 +316,7 @@ pub fn run() {
             cancel_generate_text,
             generate_text,
             check_drafting_readiness,
+            confirm_exit,
             list_samples,
             read_sample,
             add_sample,
@@ -267,6 +341,30 @@ pub fn run() {
             backup::export_backup,
             backup::import_backup,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let RunEvent::ExitRequested { api, .. } = event {
+                if let Some(webview) = app.get_webview_window("main").filter(|_| {
+                    app.state::<ExitGuard>().needs_confirmation()
+                }) {
+                    api.prevent_exit();
+                    request_exit_confirmation(&webview);
+                }
+            }
+        });
+}
+
+#[cfg(test)]
+mod unsaved_exit_tests {
+    use super::ExitGuard;
+
+    #[test]
+    fn every_exit_is_deferred_until_the_renderer_confirms() {
+        let guard = ExitGuard::default();
+        assert!(guard.needs_confirmation());
+        assert!(guard.needs_confirmation());
+        guard.confirm_exit();
+        assert!(!guard.needs_confirmation());
+    }
 }
