@@ -208,9 +208,25 @@ test("Only this draft removes the proposal and leaves the draft document intact"
   const state = editedEmail();
   const proposed = proposeEditForDraft(state, state.activeId);
   const dismissed = dismissLearningJob(proposed, proposed.jobs[0].id);
-  assert.deepEqual(dismissed, state);
-  assert.strictEqual(dismissed.drafts, state.drafts);
-  assert.deepEqual(parseStudio(JSON.stringify(dismissed)).jobs, []);
+  const [draft] = state.drafts;
+  assert.deepEqual(dismissed.drafts, [{ ...draft, baseline: draft.canvas }]);
+  const recovered = parseStudio(JSON.stringify(dismissed));
+  assert.deepEqual(recovered.jobs, []);
+  assert.deepEqual(finishDraft(recovered, state.activeId, undefined, true).jobs, []);
+  recovered.drafts[0].canvas = "Could you send the plans next week?\n\nSam";
+  assert.equal(finishDraft(recovered, state.activeId).jobs[0].draft, draft.canvas);
+});
+
+test("purging a past edit consumes only matching segments and leaves a newer edit eligible", () => {
+  const state = editedEmail();
+  const [draft] = state.drafts;
+  const otherEdit = { draft: "Other original", rewrite: "Other revision" };
+  draft.segments = [{ draft: draft.baseline, rewrite: draft.canvas }, otherEdit];
+  const proposed = finishDraft(state, draft.id);
+  const newer = { ...draft, canvas: "Please send the plans next week." };
+  const purged = purgeLearningJob({ ...proposed, drafts: [newer] }, proposed.jobs[0].id);
+  assert.deepEqual(purged.drafts, [{ ...newer, segments: [otherEdit] }]);
+  assert.deepEqual(finishDraft(purged, draft.id).jobs.map(({ rewrite }) => rewrite), [otherEdit.rewrite, newer.canvas]);
 });
 
 test("confirmation saves the edited rule only for its scope, and forgetting removes it and a legacy job copy", async () => {
@@ -226,7 +242,8 @@ test("confirmation saves the edited rule only for its scope, and forgetting remo
   const options = { ...job, draft: job.before ?? "", rewrite: job.after ?? "", rule: ` ${rule} ` };
   const { correction } = await save(options);
   const confirmed = purgeLearningJob(proposed, correction.id);
-  assert.deepEqual(confirmed, draft);
+  assert.deepEqual(confirmed.jobs, []);
+  assert.deepEqual(confirmed.drafts, [{ ...draft.drafts[0], baseline: draft.drafts[0].canvas }]);
   assert.equal(correction.draft, "Best,");
   assert.equal(correction.rewrite, "");
   assert.equal(correction.voiceId, "self");
@@ -239,12 +256,12 @@ test("confirmation saves the edited rule only for its scope, and forgetting remo
     assert.deepEqual(draftingGuidance({ corrections, digest: "" }, { voiceId, format }).lessons, []);
   }
 
-  const legacy = { ...confirmed, jobs: [{ ...job, status: "done" as const }] };
+  const legacy = { ...draft, jobs: [{ ...job, status: "done" as const }] };
   const recovered = parseStudio(JSON.stringify(legacy));
   corrections = corrections.filter((entry) => entry.id !== correction.id);
   const forgotten = purgeLearningJob(recovered, correction.id);
   assert.deepEqual(forgotten.jobs, []);
-  assert.deepEqual(forgotten.drafts, draft.drafts);
+  assert.deepEqual(forgotten.drafts, confirmed.drafts);
   assert.deepEqual(draftingGuidance({ corrections, digest: "" }, { voiceId: "self", format: "email" }).lessons, []);
 });
 

@@ -220,8 +220,15 @@ export function proposeEditForDraft(state: StudioState, draftId: string): Studio
 }
 
 export function purgeLearningJob(state: StudioState, jobId: string): StudioState {
-  const jobs = state.jobs.filter((job) => job.id !== jobId);
-  return jobs.length === state.jobs.length ? state : { ...state, jobs };
+  const job = state.jobs.find((job) => job.id === jobId);
+  if (!job) return state;
+  const drafts = state.drafts.map((draft) => {
+    if (draft.id !== job.draftId) return draft;
+    const baseline = job.draft === draft.baseline && job.rewrite === draft.canvas ? draft.canvas : draft.baseline;
+    const segments = draft.segments.filter((pair) => pair.draft !== job.draft || pair.rewrite !== job.rewrite);
+    return baseline === draft.baseline && segments.length === draft.segments.length ? draft : { ...draft, baseline, segments };
+  });
+  return { ...state, drafts, jobs: state.jobs.filter((job) => job.id !== jobId) };
 }
 
 export function dismissLearningJob(state: StudioState, jobId: string): StudioState {
