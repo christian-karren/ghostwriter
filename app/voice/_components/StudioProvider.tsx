@@ -1,8 +1,6 @@
 "use client";
 
-import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { invoke, isTauri } from "@tauri-apps/api/core";
-import { listen } from "@tauri-apps/api/event";
+import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { saveConfirmedPreference } from "../_lib/corrections";
 import { useData } from "../_lib/DataProvider";
 import { createOrResumeDraft, dismissLearningJob, exportDraftMarkdown, exportRecoveryJson, finishDraft, proposeEditForDraft,
@@ -36,7 +34,9 @@ type StudioContext = {
 };
 const Context = createContext<StudioContext | null>(null);
 
-export function StudioProvider({ children }: { children: ReactNode }) {
+export type ExitStatus = "saved" | "unsaved" | "quitting";
+
+export function StudioProvider({ children, exitStatus }: { children: ReactNode; exitStatus: RefObject<ExitStatus> }) {
   const [state, setState] = useState<StudioState | null>(null);
   const stateRef = useRef<StudioState | null>(null);
   const [saveError, setSaveError] = useState("");
@@ -44,9 +44,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const revision = useRef(0);
   const pendingSave = useRef(Promise.resolve());
   const saveGeneration = useRef(0);
-  const hasUnsaved = useRef(false);
-  const exitDialog = useRef<HTMLDialogElement>(null);
-  const [exitError, setExitError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [learningId, setLearningId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -55,19 +52,15 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const { refreshCorrections } = useData();
 
   const markSaved = useCallback(() => {
-    hasUnsaved.current = false;
-    if (isTauri()) void invoke("set_has_unsaved_edits", { hasUnsaved: false }).catch(console.error);
-  }, []);
+    if (exitStatus.current !== "quitting") exitStatus.current = "saved";
+  }, [exitStatus]);
 
   const persist = useCallback((next: StudioState, durable = false) => {
+    if (exitStatus.current === "quitting") return Promise.resolve(false);
     const generation = ++saveGeneration.current;
-    hasUnsaved.current = true;
-    const guarded = isTauri()
-      ? invoke("set_has_unsaved_edits", { hasUnsaved: true }).catch(console.error)
-      : Promise.resolve();
+    exitStatus.current = "unsaved";
     setSaveStatus("saving");
     const saving = pendingSave.current.then(async () => {
-      await guarded;
       if (!durable && generation !== saveGeneration.current) return false;
       const result = await saveStudioSnapshot(studioStorage(), next, revision.current);
       if (result.status === "saved") revision.current = result.revision;
@@ -80,16 +73,16 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     });
     pendingSave.current = saving.then(() => undefined);
     return saving;
-  }, [markSaved]);
+  }, [exitStatus, markSaved]);
 
   const change = useCallback((fn: (state: StudioState) => StudioState, durable = false) => {
-    if (!stateRef.current) return Promise.resolve(false);
+    if (!stateRef.current || exitStatus.current === "quitting") return Promise.resolve(false);
     const next = fn(stateRef.current);
     if (next === stateRef.current && !durable) return Promise.resolve(false);
     stateRef.current = next;
     setState(next);
     return persist(next, durable);
-  }, [persist]);
+  }, [exitStatus, persist]);
 
   const applySnapshot = useCallback((snapshot: Awaited<ReturnType<ReturnType<typeof studioStorage>["load"]>>) => {
     revision.current = snapshot.revision;
@@ -119,25 +112,6 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     });
     return () => { mounted = false; };
   }, [applySnapshot]);
-
-  useEffect(() => {
-    const warn = (event: BeforeUnloadEvent) => {
-      if (hasUnsaved.current) event.preventDefault();
-    };
-    window.addEventListener("beforeunload", warn);
-    return () => window.removeEventListener("beforeunload", warn);
-  }, []);
-
-  useEffect(() => {
-    if (!isTauri()) return;
-    const subscription = listen("unsaved-exit-requested", () => {
-      setExitError("");
-      const dialog = exitDialog.current;
-      if (dialog && !dialog.open) dialog.showModal();
-    });
-    void subscription.catch(console.error);
-    return () => { void subscription.then((unlisten) => unlisten(), () => {}); };
-  }, []);
 
   async function confirmProposal(jobId: string, rule: string) {
     const job = stateRef.current?.jobs.find((j) => j.id === jobId && j.status === "proposed");
@@ -219,23 +193,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       if (!raw) throw new Error("No recovery copy could be read. Your saved files have not been changed.");
       downloadJson(raw, "ghostwriter-recovery.json");
     },
-  }}>
-    {children}
-    <dialog ref={exitDialog} aria-labelledby="unsaved-exit-title" aria-describedby="unsaved-exit-description"
-      className="m-auto w-[min(28rem,calc(100%-2rem))] rounded-2xl bg-white p-6 text-neutral-900 shadow-xl backdrop:bg-black/40">
-      <h2 id="unsaved-exit-title" className="text-lg font-semibold">Your latest edits are not saved</h2>
-      <p id="unsaved-exit-description" className="mt-2 text-sm">Copy or export them before quitting.</p>
-      {exitError && <p role="alert" className="mt-2 text-sm text-red-700">{exitError}</p>}
-      <div className="mt-5 flex flex-wrap gap-2">
-        <button type="button" className="rounded-full bg-neutral-900 px-4 py-2 text-sm text-white"
-          onClick={() => exitDialog.current?.close()}>Keep editing</button>
-        <button type="button" className="rounded-full border border-neutral-300 px-4 py-2 text-sm"
-          onClick={() => void invoke("confirm_force_quit").catch(() => setExitError("Could not quit. Your edits are still open."))}>
-          Quit without saving
-        </button>
-      </div>
-    </dialog>
-  </Context.Provider>;
+  }}>{children}</Context.Provider>;
 }
 
 export function useStudio() {
