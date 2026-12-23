@@ -457,6 +457,30 @@ export async function readGeneration(id: string): Promise<GenerationFull> {
 
 /* === misc === */
 
+export async function readBackupRecords(): Promise<{ samples: unknown[]; generations: unknown[] }> {
+  const [samples, generations] = await Promise.all([
+    tx<StoredSample[]>(STORE_SAMPLES, "readonly", (store) => store.getAll()),
+    tx<StoredGeneration[]>(STORE_GENERATIONS, "readonly", (store) => store.getAll()),
+  ]);
+  return { samples, generations };
+}
+
+export async function writeBackupRecords({ samples, generations }: { samples: unknown[]; generations: unknown[] }): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_SAMPLES, STORE_GENERATIONS], "readwrite");
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new Error("Could not restore samples and history."));
+    try {
+      for (const sample of samples) transaction.objectStore(STORE_SAMPLES).put(sample);
+      for (const generation of generations) transaction.objectStore(STORE_GENERATIONS).put(generation);
+    } catch (error) {
+      transaction.abort();
+      reject(error);
+    }
+  });
+}
+
 export async function openDataDir(): Promise<void> {
   throw new Error(
     "Open data folder is not available in the web app. Use the desktop app for filesystem access.",

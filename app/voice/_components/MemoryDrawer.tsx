@@ -42,7 +42,7 @@ export function MemoryDrawer() {
     setBusy(true); setError(""); setFeedback("");
     try {
       await deleteCorrection(id);
-      const purged = purgeLearningCopy(id);
+      const purged = await purgeLearningCopy(id);
       setFeedback(purged ? "Preference forgotten and its learning copy was removed. Your draft document is unchanged."
         : "Preference forgotten. Retry saving the studio to remove the learning copy from device storage. Your draft document is unchanged.");
       const latest = await loadCorrections();

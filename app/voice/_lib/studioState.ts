@@ -47,6 +47,34 @@ export type StudioState = {
   jobs: LearnJob[];
 };
 
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)
+      .map(([key, child]) => [key, canonicalize(child)]));
+  }
+  return value;
+}
+
+export function verifyStudioCopy(source: StudioState, copied: StudioState): boolean {
+  const canonical = ({ activeId, drafts, jobs }: StudioState) => JSON.stringify(canonicalize({ activeId, drafts, jobs }));
+  return canonical(source) === canonical(copied);
+}
+
+export function exportRecoveryJson({ version, activeId, drafts, jobs }: StudioState): string {
+  return JSON.stringify({ version, activeId, drafts, jobs }, null, 2);
+}
+
+export function exportDraftMarkdown(draft: StudioDraft): string {
+  return draft.canvas && draft.composer
+    ? `${draft.canvas}\n\n## Unsent notes\n\n${draft.composer}`
+    : draft.canvas || draft.composer;
+}
+
+export function formatBackupFilename(now = new Date()): string {
+  return `ghostwriter-backup-${now.toISOString().slice(0, 10)}.json`;
+}
+
 export function newDraft(format: WritingFormat = "email"): StudioDraft {
   return {
     id: crypto.randomUUID(), title: "Untitled draft", format, voiceId: "self",

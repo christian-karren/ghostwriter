@@ -3,12 +3,15 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
 import { saveConfirmedPreference } from "../_lib/corrections";
 import { useData } from "../_lib/DataProvider";
-import { createOrResumeDraft, dismissLearningJob, finishDraft, parseStudio, proposeEditForDraft, purgeLearningJob, removeDraft, STUDIO_KEY, type StudioDraft, type StudioState } from "../_lib/studioState";
+import { createOrResumeDraft, dismissLearningJob, exportDraftMarkdown, exportRecoveryJson, finishDraft, proposeEditForDraft,
+  purgeLearningJob, removeDraft, STUDIO_KEY, type StudioDraft, type StudioState } from "../_lib/studioState";
+import { downloadJson, savePreferenceAfterStudioCheck, saveStudioSnapshot, studioStorage } from "../_lib/studioStorage";
 
 type StudioContext = {
   state: StudioState | null;
   active: StudioDraft | null;
   saveError: string;
+  saveStatus: "saved" | "saving" | "unsaved";
   loadError: string;
   learningId: string | null;
   notice: string;
@@ -22,9 +25,12 @@ type StudioContext = {
   finish: (id: string, done?: boolean) => void;
   proposeEdit: (draftId: string) => void;
   confirmProposal: (jobId: string, rule: string) => Promise<void>;
-  dismissProposal: (jobId: string) => void;
-  purgeLearningCopy: (id: string) => boolean;
+  dismissProposal: (jobId: string) => Promise<void>;
+  purgeLearningCopy: (id: string) => Promise<boolean>;
   retrySave: () => void;
+  copyActiveDraft: () => Promise<void>;
+  exportRecovery: () => void;
+  reloadStudio: () => Promise<void>;
 };
 const Context = createContext<StudioContext | null>(null);
 
@@ -32,6 +38,10 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<StudioState | null>(null);
   const stateRef = useRef<StudioState | null>(null);
   const [saveError, setSaveError] = useState("");
+  const [saveStatus, setSaveStatus] = useState<StudioContext["saveStatus"]>("saved");
+  const revision = useRef(0);
+  const pendingSave = useRef(Promise.resolve());
+  const saveGeneration = useRef(0);
   const [loadError, setLoadError] = useState("");
   const [learningId, setLearningId] = useState<string | null>(null);
   const [notice, setNotice] = useState("");
@@ -39,52 +49,67 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   const learning = useRef(false);
   const { refreshCorrections } = useData();
 
-  const persist = useCallback((next: StudioState) => {
-    try { localStorage.setItem(STUDIO_KEY, JSON.stringify(next)); setSaveError(""); return true; }
-    catch { setSaveError("Changes are only in this window. Device storage is full or unavailable; copy or export your draft before closing. Delete unneeded drafts from the library to free space."); return false; }
+  const persist = useCallback((next: StudioState, durable = false) => {
+    const generation = ++saveGeneration.current;
+    setSaveStatus("saving");
+    const saving = pendingSave.current.then(async () => {
+      if (!durable && generation !== saveGeneration.current) return false;
+      const result = await saveStudioSnapshot(studioStorage(), next, revision.current);
+      if (result.status === "saved") revision.current = result.revision;
+      if (generation === saveGeneration.current) {
+        setSaveError(result.status === "unsaved" ? result.error : "");
+        setSaveStatus(result.status);
+      }
+      return result.status === "saved";
+    });
+    pendingSave.current = saving.then(() => undefined);
+    return saving;
   }, []);
 
-  const change = useCallback((fn: (state: StudioState) => StudioState) => {
-    if (!stateRef.current) return false;
+  const change = useCallback((fn: (state: StudioState) => StudioState, durable = false) => {
+    if (!stateRef.current) return Promise.resolve(false);
     const next = fn(stateRef.current);
+    if (next === stateRef.current && !durable) return Promise.resolve(false);
     stateRef.current = next;
-    const saved = persist(next);
     setState(next);
-    return saved;
+    return persist(next, durable);
   }, [persist]);
 
-  useEffect(() => {
-    // A studio is one durable document store. Hold a browser-wide writer lease
-    // instead of allowing an old window to replace a newer window's drafts.
-    let mounted = true;
-    let release: (() => void) | undefined;
-    if (!navigator.locks) {
-      setLoadError("This browser cannot protect concurrent editing. Open Ghostwriter in a current browser or the desktop app. Your saved writing is unchanged.");
-      return;
-    }
-    void navigator.locks.request(STUDIO_KEY, { ifAvailable: true }, async (lock) => {
-      if (!mounted) return;
-      if (!lock) {
-        setLoadError("Your writing studio is open in another window. Use that window, or close it and reload this one. Your saved writing is unchanged.");
-        return;
-      }
-      try {
-        const next = parseStudio(localStorage.getItem(STUDIO_KEY));
-        stateRef.current = next;
-        setState(next);
-        await new Promise<void>((resolve) => { release = resolve; });
-      } catch (error) { setLoadError(error instanceof Error ? error.message : String(error)); }
-    }).catch(() => { if (mounted) setLoadError("Could not safely open your writing studio. Reload this window to try again; your saved writing is unchanged."); });
-    return () => { mounted = false; release?.(); };
+  const applySnapshot = useCallback((snapshot: Awaited<ReturnType<ReturnType<typeof studioStorage>["load"]>>) => {
+    revision.current = snapshot.revision;
+    stateRef.current = snapshot.state;
+    setState(snapshot.state);
+    setLoadError("");
+    setSaveError("");
+    setSaveStatus("saved");
+    setNotice(snapshot.recoveredFromLastGood ? "Opened the last good copy of your saved writing. Check it before continuing." : "");
   }, []);
+
+  const reloadStudio = useCallback(async () => {
+    const generation = saveGeneration.current;
+    await pendingSave.current;
+    const snapshot = await studioStorage().load();
+    if (generation !== saveGeneration.current) throw new Error("Your writing changed while loading. Copy or export it before reloading.");
+    applySnapshot(snapshot);
+  }, [applySnapshot]);
+
+  useEffect(() => {
+    let mounted = true;
+    void studioStorage().load().then((snapshot) => {
+      if (mounted) applySnapshot(snapshot);
+    }).catch((error) => {
+      if (mounted) setLoadError(error instanceof Error ? error.message : String(error));
+    });
+    return () => { mounted = false; };
+  }, [applySnapshot]);
 
   // Warn only when the latest text has not reached durable storage.
   useEffect(() => {
-    if (!saveError) return;
+    if (saveStatus === "saved") return;
     const warn = (event: BeforeUnloadEvent) => { event.preventDefault(); };
     window.addEventListener("beforeunload", warn);
     return () => window.removeEventListener("beforeunload", warn);
-  }, [saveError]);
+  }, [saveStatus]);
 
   async function confirmProposal(jobId: string, rule: string) {
     const job = stateRef.current?.jobs.find((j) => j.id === jobId && j.status === "proposed");
@@ -93,11 +118,14 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     learning.current = true;
     setLearningId(job.id);
     try {
-      await saveConfirmedPreference({
-        id: job.id, request: job.request, draft: job.before ?? job.draft, rewrite: job.after ?? job.rewrite,
-        voiceId: job.voiceId, format: job.format, rule,
-      });
-      const saved = purgeLearningCopy(jobId);
+      await savePreferenceAfterStudioCheck(
+        () => change((current) => current, true),
+        () => saveConfirmedPreference({
+          id: job.id, request: job.request, draft: job.before ?? job.draft, rewrite: job.after ?? job.rewrite,
+          voiceId: job.voiceId, format: job.format, rule,
+        }),
+      );
+      const saved = await purgeLearningCopy(jobId);
       const message = saved ? "Preference remembered for future drafts in this format."
         : "Preference remembered. Retry saving the studio to remove the learning copy from device storage.";
       try {
@@ -113,12 +141,12 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }
 
   function purgeLearningCopy(id: string) {
-    return change((s) => purgeLearningJob(s, id));
+    return change((s) => purgeLearningJob(s, id), true);
   }
 
-  function dismissProposal(jobId: string) {
+  async function dismissProposal(jobId: string) {
     if (learning.current) return;
-    const saved = change((s) => dismissLearningJob(s, jobId));
+    const saved = await change((s) => dismissLearningJob(s, jobId), true);
     setNotice(saved ? "No preference saved. Your edit stays in this draft."
       : "No preference saved. Retry saving the studio to remove the learning copy from device storage.");
   }
@@ -132,7 +160,7 @@ export function StudioProvider({ children }: { children: ReactNode }) {
   }, [change]);
 
   return <Context.Provider value={{ state, active: state?.drafts.find((d) => d.id === state.activeId) ?? null,
-    saveError, loadError, learningId, notice, memoryOpen, setMemoryOpen, change, edit, create,
+    saveError, saveStatus, loadError, learningId, notice, memoryOpen, setMemoryOpen, change, edit, create, reloadStudio,
     remove: (id) => { change((s) => removeDraft(s, id)); setNotice("Draft deleted. Learned voice guidance is unchanged."); },
     select: (id) => change((s) => ({ ...s, activeId: id })),
     finish: (id, done = false) => change((s) => {
@@ -151,7 +179,18 @@ export function StudioProvider({ children }: { children: ReactNode }) {
       setMemoryOpen(true);
     },
     confirmProposal, dismissProposal, purgeLearningCopy,
-    retrySave: () => { if (stateRef.current) { persist(stateRef.current); setState({ ...stateRef.current }); } },
+    retrySave: () => { if (stateRef.current) persist(stateRef.current); },
+    copyActiveDraft: async () => {
+      const current = stateRef.current;
+      const draft = current?.drafts.find((d) => d.id === current.activeId);
+      if (!draft) throw new Error("There is no open draft to copy.");
+      await navigator.clipboard.writeText(exportDraftMarkdown(draft));
+    },
+    exportRecovery: () => {
+      const raw = stateRef.current ? exportRecoveryJson(stateRef.current) : localStorage.getItem(STUDIO_KEY);
+      if (!raw) throw new Error("No recovery copy could be read. Your saved files have not been changed.");
+      downloadJson(raw, "ghostwriter-recovery.json");
+    },
   }}>{children}</Context.Provider>;
 }
 

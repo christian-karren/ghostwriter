@@ -37,6 +37,7 @@ type DataContextValue = {
   refreshProfile: () => Promise<void>;
   refreshSettings: () => Promise<void>;
   refreshCorrections: () => Promise<void>;
+  refreshAll: () => Promise<void>;
 };
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -118,6 +119,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
       refreshProfile,
       refreshSettings,
       refreshCorrections,
+      refreshAll,
     };
   }, [
     samples,
@@ -129,6 +131,7 @@ export function DataProvider({ children }: { children: ReactNode }) {
     refreshProfile,
     refreshSettings,
     refreshCorrections,
+    refreshAll,
   ]);
 
   if (phase.state === "error") {

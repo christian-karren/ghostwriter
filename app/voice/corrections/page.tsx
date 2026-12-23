@@ -74,7 +74,7 @@ export default function CorrectionsPage() {
     setStatus({ state: "forgetting" });
     try {
       await remove();
-      const purged = ids.map(purgeLearningCopy).every(Boolean);
+      const purged = (await Promise.all(ids.map(purgeLearningCopy))).every(Boolean);
       if (expandedId && ids.includes(expandedId)) setExpandedId(null);
       await refreshCorrections();
       setStatus({

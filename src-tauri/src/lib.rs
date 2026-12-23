@@ -1,4 +1,5 @@
 mod atomic;
+mod backup;
 mod budget;
 mod corrections;
 mod draft_export;
@@ -11,6 +12,7 @@ mod proxy;
 mod samples;
 mod secrets;
 mod settings;
+mod studio;
 mod voice;
 
 use tauri::{AppHandle, State};
@@ -259,6 +261,11 @@ pub fn run() {
             read_generation,
             open_data_dir,
             draft_export::export_draft,
+            studio::read_studio,
+            studio::write_studio,
+            studio::migrate_studio,
+            backup::export_backup,
+            backup::import_backup,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
