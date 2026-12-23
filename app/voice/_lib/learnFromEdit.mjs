@@ -86,7 +86,7 @@ export function proposeEditPreference(draft, final, format) {
       return { summary: "You removed the opening pleasantry.", rule: "Start future emails with the request instead of an opening pleasantry.", before, after };
     }
 
-    const signOff = /(?:^|\n)[ \t]*((?:best(?: regards| wishes)?|(?:kind|warm) regards|regards|sincerely|warmly|cheers|thanks|thank you|take care),)[ \t]*(?:\r?\n[^\n]+)?\s*$/i;
+    const signOff = /(?:^|\n)[ \t]*((?:best(?: regards| wishes)?|(?:kind|warm) regards|regards|sincerely|warmly|cheers|thanks|thank you|take care),)[ \t]*(?:\r?\n[^\n]+){0,4}\s*$/i;
     const oldSignOff = draft.match(signOff)?.[1];
     const newSignOff = final.match(signOff)?.[1];
     if (oldSignOff && oldSignOff.toLowerCase() !== newSignOff?.toLowerCase()) {

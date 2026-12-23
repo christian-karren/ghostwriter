@@ -40,6 +40,15 @@ test("proposes specific rules for removing or changing an email sign-off", () =>
   assert.equal(changed.after, "Warmly,");
 });
 
+test("adding signature lines does not look like removing the sign-off", () => {
+  const draft = join(setup, argument, "Best,\r\nSam");
+  const final = `${draft}\r\nEditor\r\nBookstore Group\r\nSeattle`;
+  const proposal = proposeEditPreference(draft, final, "email");
+  assert.equal(proposal.summary, "You added some wording.");
+  assert.equal(proposal.after, "Editor Bookstore Group Seattle");
+  assert.equal(proposeEditPreference(final, final.replace("Best,", "Warmly,"), "email").summary, "You changed the email sign-off.");
+});
+
 test("proposes both a one-word edit and a substantial revision, but not whitespace or empty edits", () => {
   const draft = join(setup, argument);
   const small = proposeEditPreference(draft, draft.replace("weekend", "Saturday"), "blog");
