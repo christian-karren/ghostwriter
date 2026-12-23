@@ -58,7 +58,7 @@ export default function OnboardingPage() {
 
   return (
     <div
-      className="fixed inset-0 transition-opacity ease-out"
+      className="flex flex-1 flex-col transition-opacity ease-out"
       style={{
         opacity: visible ? 1 : 0,
         transitionDuration: `${FADE_MS}ms`,
@@ -87,7 +87,7 @@ function WelcomeStep({ onAdvance }: { onAdvance: () => void }) {
     <button
       type="button"
       onClick={safeAdvance}
-      className="fixed inset-0 min-h-screen w-full bg-white text-neutral-700 flex flex-col items-center justify-center px-8 cursor-pointer focus:outline-none"
+      className="flex w-full flex-1 flex-col items-center justify-center bg-white px-8 text-neutral-700 cursor-pointer focus:outline-none"
       aria-label="Continue"
     >
       <h1 className="text-[44px] sm:text-[64px] md:text-[72px] font-semibold tracking-tight2 text-neutral-800 text-center leading-[1.02]">
@@ -120,7 +120,7 @@ function SamplesStep({
   const [uploaded, setUploaded] = useState(false);
 
   return (
-    <div className="fixed inset-0 min-h-screen w-full overflow-y-auto bg-white text-neutral-800 flex flex-col">
+    <div className="flex w-full flex-1 flex-col bg-white text-neutral-800">
       <div className="flex items-center justify-end px-8 pt-6 sm:pt-8">
         <button
           type="button"
