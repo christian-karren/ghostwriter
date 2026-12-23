@@ -6,24 +6,12 @@ import { generateWithVoiceRetry, voicePatternRates } from "./voiceRetry.mjs";
 import { hasDraftPlaceholder, type inferEmailIdentity } from "./emailIdentity.mjs";
 import { renderStructuredEmail } from "./emailDraft.mjs";
 import { MAX_BODY_BYTES } from "../../../shared/request-limits.mjs";
+import { checkProxyReadiness, DraftingError, validatedProxyUrl, type DraftingReadiness } from "./draftingReadiness.mjs";
 
-const BASE_URL = (process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL || "http://127.0.0.1:8787").replace(/\/+$/, "");
+export { DraftingError, classifyDraftingError, type DraftingReadiness } from "./draftingReadiness.mjs";
+
+const BASE_URL = process.env.NEXT_PUBLIC_GHOSTWRITER_PROXY_URL ?? "http://127.0.0.1:8787";
 const DEVICE_KEY = "gw.device.v1";
-
-function validatedProxyUrl(operation: string): string {
-  let url: URL;
-  try {
-    url = new URL(BASE_URL);
-  } catch {
-    throw new Error("Invalid Ghostwriter proxy URL.");
-  }
-  const loopback = ["127.0.0.1", "localhost", "[::1]"].includes(url.hostname.toLowerCase());
-  const allowed = (url.protocol === "https:" && Boolean(url.hostname)) || (url.protocol === "http:" && loopback);
-  if (!allowed || url.username || url.password || url.search || url.hash) {
-    throw new Error("Ghostwriter proxy URL must use HTTPS (or HTTP on localhost).");
-  }
-  return `${url.origin}${url.pathname.replace(/\/+$/, "")}/${operation}`;
-}
 
 type TransportOptions = {
   operation?: "draft" | "profile" | "rewrite";
@@ -56,6 +44,12 @@ function deviceId() {
   }
 }
 
+export async function checkDraftingReadiness(): Promise<DraftingReadiness> {
+  return isTauri()
+    ? invoke<DraftingReadiness>("check_drafting_readiness", { deviceId: deviceId() })
+    : checkProxyReadiness({ baseUrl: BASE_URL, deviceId: deviceId() });
+}
+
 export async function generateText({ styleRates, draftOutput, ...request }: GenerateOptions): Promise<GenerateResult> {
   const send = async (input: TransportOptions) => {
     const result = await sendOnce(draftOutput?.emailIdentity ? { ...input, responseFormat: "email" } : input);
@@ -73,13 +67,17 @@ export async function generateText({ styleRates, draftOutput, ...request }: Gene
 async function sendOnce({ operation = "draft", ...request }: TransportOptions): Promise<GenerateResult> {
   const body = JSON.stringify(request);
   if (new TextEncoder().encode(body).byteLength > MAX_BODY_BYTES) {
-    throw new Error(`This request exceeds Ghostwriter’s ${MAX_BODY_BYTES / 1024} KiB limit. Shorten your instructions or draft, or remove some attached context.`);
+    throw new DraftingError({
+      code: "invalid_request",
+      error: `This request exceeds Ghostwriter’s ${MAX_BODY_BYTES / 1024} KiB limit. Shorten your instructions or draft, or remove some attached context.`,
+    });
   }
   if (isTauri()) {
     try {
       return await invoke<GenerateResult>("generate_text", { input: request, operation, deviceId: deviceId() });
     } catch (error) {
-      throw new Error(typeof error === "string" ? error : "Ghostwriter could not complete this request.");
+      if (error instanceof Error && error.name === "AbortError") throw error;
+      throw new DraftingError(error);
     }
   }
 
@@ -87,18 +85,36 @@ async function sendOnce({ operation = "draft", ...request }: TransportOptions): 
   const device = deviceId();
   if (device) headers["X-Ghostwriter-Device"] = device;
 
-  const response = await fetch(validatedProxyUrl(operation), {
+  let url: string;
+  try {
+    if (!BASE_URL.trim()) throw new Error("Drafting service is not configured in this build.");
+    url = validatedProxyUrl(BASE_URL, operation);
+  } catch (error) {
+    throw new DraftingError(error);
+  }
+  const response = await fetch(url, {
     method: "POST",
     headers,
     cache: "no-store",
     redirect: "error",
     body,
-  }).catch(() => {
-    throw new Error("Could not reach the Ghostwriter proxy. Check that it is running.");
+  }).catch((error) => {
+    if (error?.name === "AbortError") throw error;
+    throw new DraftingError({
+      code: "temporary_outage", error: "Could not reach the Ghostwriter proxy. Check that it is running.",
+    });
   });
-  const result = await response.json().catch(() => null);
+  const result = await response.json().catch((error) => {
+    if (error?.name === "AbortError") throw error;
+    return null;
+  });
   if (!response.ok || !result?.text) {
-    throw new Error(result?.error || `Ghostwriter proxy returned HTTP ${response.status}.`);
+    throw new DraftingError({
+      status: response.status,
+      code: result?.code ?? (response.ok ? "temporary_outage" : undefined),
+      error: result?.error,
+      retryable: result?.retryable,
+    });
   }
   return result;
 }

@@ -33,6 +33,66 @@ test("global reservations survive a restart and block future spend", (t) => {
   assert.match(restarted.reserve(["other"], { input: 100, output: 10 }).error, /spend limit/);
 });
 
+test("budget readiness checks exact daily and lifetime thresholds without reserving", () => {
+  let utc = Date.UTC(2025, 0, 1);
+  const rates = { input: 1, output: 1 };
+  const budget = createBudget({ dailyRequests: 3, dailyTokens: 10, maxSpend: 20 / 1e6, rates, now: () => utc });
+  assert.deepEqual(budget.check(["device"]), { ok: true });
+  assert.ok(budget.reserve(["device"], { input: 10, output: 0 }).settle);
+  assert.equal(budget.check(["device"]).code, "quota_exhausted");
+  assert.deepEqual(budget.check(["other"]), { ok: true });
+  utc += 86_400_000;
+  assert.deepEqual(budget.check(["device"]), { ok: true });
+  assert.ok(budget.reserve(["device"], { input: 10, output: 0 }).settle);
+  assert.equal(budget.check(["other"]).code, "service_quota_exhausted");
+});
+
+test("local health reports readiness without generation or quota writes", async (t) => {
+  for (const configured of [true, false]) {
+    const budget = createBudget({ dailyRequests: 1, dailyTokens: 10_000, maxSpend: 1, rates: DEFAULT_RATES });
+    let calls = 0;
+    const generate = async () => {
+      calls++;
+      return { text: "Synthetic draft.", usage: { input: 10, output: 5 } };
+    };
+    const proxy = createProxy({ budget, generate, configured, log: () => {} });
+    proxy.listen(0, "127.0.0.1");
+    t.after(() => proxy.close());
+    await once(proxy, "listening");
+    const url = `http://127.0.0.1:${proxy.address().port}`;
+    const origin = { Origin: "http://localhost:3000" };
+    const health = () => fetch(`${url}/health`, { headers: origin });
+    const preflight = await fetch(`${url}/health`, { method: "OPTIONS", headers: origin });
+    assert.equal(preflight.status, 204);
+    assert.equal(preflight.headers.get("Access-Control-Allow-Methods"), "GET, POST");
+    const initial = await health();
+    assert.equal(initial.headers.get("Access-Control-Allow-Origin"), origin.Origin);
+    assert.equal(initial.headers.get("Cache-Control"), "no-store");
+    assert.equal(initial.status, configured ? 200 : 503);
+    assert.deepEqual(await initial.json(), configured ? { ok: true, status: "ready" } : {
+      ok: false, status: "unconfigured", code: "unconfigured", retryable: false, error: "Drafting service is not configured.",
+    });
+    assert.equal((await health()).status, initial.status);
+    assert.equal(calls, 0);
+    const draft = () => fetch(`${url}/draft`, {
+      method: "POST", headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ systemPrompt: "Write.", userPrompt: "Reply.", maxOutputTokens: 50 }),
+    });
+    assert.equal((await draft()).status, configured ? 200 : 503);
+    if (configured) {
+      const exhausted = await health();
+      assert.equal(exhausted.status, 429);
+      assert.deepEqual(await exhausted.json(), {
+        ok: false, status: "quota_exhausted", code: "quota_exhausted", retryable: false,
+        error: "Your daily Ghostwriter limit has been reached. Try again tomorrow (UTC).",
+      });
+      const denied = await draft();
+      assert.equal((await denied.json()).code, "quota_exhausted");
+    }
+    assert.equal(calls, Number(configured));
+  }
+});
+
 test("proxy invokes stubbed OpenAI once and refuses a new device on the same capped IP", async (t) => {
   const budget = createBudget({ dailyRequests: 1, dailyTokens: 10_000, maxSpend: 1, rates: DEFAULT_RATES });
   const logs = [];
