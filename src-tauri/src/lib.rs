@@ -15,7 +15,9 @@ mod settings;
 mod studio;
 mod voice;
 
-use tauri::{AppHandle, State};
+use std::sync::atomic::{AtomicU8, Ordering};
+
+use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
 use crate::error::{AppError, AppResult};
@@ -204,12 +206,98 @@ async fn open_data_dir(app: AppHandle) -> AppResult<()> {
     Ok(())
 }
 
+#[derive(Default)]
+struct UnsavedExitGuard(AtomicU8);
+
+impl UnsavedExitGuard {
+    const CLEAN: u8 = 0;
+    const DIRTY: u8 = 1;
+    const CONFIRMED: u8 = 2;
+
+    fn set_unsaved(&self, has_unsaved: bool) {
+        let next = if has_unsaved { Self::DIRTY } else { Self::CLEAN };
+        let current = if has_unsaved { Self::CLEAN } else { Self::DIRTY };
+        let _ = self.0.compare_exchange(current, next, Ordering::Relaxed, Ordering::Relaxed);
+    }
+
+    fn blocks_exit(&self) -> bool {
+        self.0.load(Ordering::Relaxed) == Self::DIRTY
+    }
+
+    fn confirm_exit(&self) {
+        self.0.store(Self::CONFIRMED, Ordering::Relaxed);
+    }
+}
+
+#[tauri::command]
+fn set_has_unsaved_edits(guard: State<'_, UnsavedExitGuard>, has_unsaved: bool) {
+    guard.set_unsaved(has_unsaved);
+}
+
+#[tauri::command]
+fn confirm_force_quit(app: AppHandle, guard: State<'_, UnsavedExitGuard>) {
+    guard.confirm_exit();
+    app.exit(0);
+}
+
+fn request_unsaved_exit_confirmation(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.set_focus();
+        let _ = window.emit("unsaved-exit-requested", ());
+    }
+}
+
+#[cfg(target_os = "macos")]
+const QUIT_MENU_ID: &str = "ghostwriter-quit";
+
+#[cfg(target_os = "macos")]
+fn guarded_mac_menu(app: &AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    use tauri::menu::{Menu, MenuItem, MenuItemKind};
+
+    let menu = Menu::default(app)?;
+    let items = menu.items()?;
+    let app_menu = items
+        .first()
+        .and_then(MenuItemKind::as_submenu)
+        .expect("macOS default menu starts with the application submenu");
+    let quit_index = app_menu.items()?.len() - 1;
+    let quit = MenuItem::with_id(
+        app,
+        QUIT_MENU_ID,
+        format!("Quit {}", app.package_info().name),
+        true,
+        Some("Cmd+Q"),
+    )?;
+    // The native terminate: item bypasses Tauri's preventable ExitRequested event.
+    app_menu.remove_at(quit_index)?;
+    app_menu.append(&quit)?;
+    Ok(menu)
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    tauri::Builder::default()
+    let builder = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let builder = builder.menu(guarded_mac_menu).on_menu_event(|app, event| {
+        if event.id() == QUIT_MENU_ID {
+            app.exit(0);
+        }
+    });
+
+    builder
         .manage(openai::client().expect("failed to initialize OpenAI HTTP client"))
         .manage(proxy::ProxyClient::new().expect("failed to initialize Ghostwriter proxy HTTP client"))
         .manage(proxy::GenerationRequests::default())
+        .manage(UnsavedExitGuard::default())
+        .on_window_event(|window, event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                if window.state::<UnsavedExitGuard>().blocks_exit() {
+                    api.prevent_close();
+                    request_unsaved_exit_confirmation(window.app_handle());
+                }
+            }
+        })
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
@@ -243,6 +331,8 @@ pub fn run() {
             cancel_generate_text,
             generate_text,
             check_drafting_readiness,
+            set_has_unsaved_edits,
+            confirm_force_quit,
             list_samples,
             read_sample,
             add_sample,
@@ -267,6 +357,38 @@ pub fn run() {
             backup::export_backup,
             backup::import_backup,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let RunEvent::ExitRequested { api, .. } = event {
+                if app.state::<UnsavedExitGuard>().blocks_exit() {
+                    api.prevent_exit();
+                    request_unsaved_exit_confirmation(app);
+                }
+            }
+        });
+}
+
+#[cfg(test)]
+mod unsaved_exit_tests {
+    use super::UnsavedExitGuard;
+
+    #[test]
+    fn pending_and_failed_saves_block_exit_until_saved() {
+        let guard = UnsavedExitGuard::default();
+        assert!(!guard.blocks_exit());
+        guard.set_unsaved(true);
+        assert!(guard.blocks_exit());
+        guard.set_unsaved(false);
+        assert!(!guard.blocks_exit());
+    }
+
+    #[test]
+    fn confirmed_exit_is_not_reblocked_by_pending_save_updates() {
+        let guard = UnsavedExitGuard::default();
+        guard.set_unsaved(true);
+        guard.confirm_exit();
+        guard.set_unsaved(true);
+        assert!(!guard.blocks_exit());
+    }
 }
