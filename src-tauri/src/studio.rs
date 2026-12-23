@@ -333,7 +333,7 @@ async fn unindexed_live_drafts(library: &Library, indexed: &[String]) -> AppResu
         if !file.extension().is_some_and(|ext| ext == "json") {
             continue;
         }
-        let Stored::Valid(draft, _) = stored(&file, |value: &Value| {
+        let Ok(Stored::Valid(draft, _)) = stored(&file, |value: &Value| {
             value["id"].as_str().is_some_and(|id| {
                 valid_draft(value, id)
                     && draft_name(id).is_ok_and(|name| {
@@ -342,7 +342,7 @@ async fn unindexed_live_drafts(library: &Library, indexed: &[String]) -> AppResu
                     })
             })
         })
-        .await?
+        .await
         else {
             continue;
         };
