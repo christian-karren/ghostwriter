@@ -148,7 +148,7 @@ function correctionEvents(value: unknown): { id: string }[] {
 }
 
 function allowedWebKey(key: string) {
-  return WEB_KEYS.some((allowed) => key === allowed) || /^gw\.voice-profile\.v2:[a-zA-Z0-9_-]+$/.test(key);
+  return WEB_KEYS.some((allowed) => key === allowed) || /^gw\.voice-profile\.v2:(?:author:)?[a-zA-Z0-9_-]+$/.test(key);
 }
 
 export function createWebBackup(local: BackupLocal, store: WebBackupStore, withLock: WithLock = browserLock) {

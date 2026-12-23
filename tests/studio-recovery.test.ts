@@ -200,3 +200,17 @@ test("a verified backup can replace corrupt studio bytes without accepting stale
   await restore.importBundle(backup);
   assert.equal(verifyStudioCopy(state, (await storage.load()).state), true);
 });
+
+test("web backup includes author-scoped profiles without exporting credentials", async () => {
+  const source = memoryLocal();
+  const target = memoryLocal();
+  const records = memoryRecords({ samples: [], generations: [] });
+  const author = "gw.voice-profile.v2:author:ben-thompson";
+  const profile = { fingerprint: "sample", profile: { summary: "A synthetic voice" } };
+  source.setItem(author, JSON.stringify({ ...profile, apiKey: "excluded-profile-value" }));
+  source.setItem("gw.voice-profile.v2:author:ben-thompson:apiKey", JSON.stringify("excluded-key-value"));
+  const backup = await createWebBackup(source, records, withLock).exportBundle();
+  assert.doesNotMatch(backup, /excluded-profile-value|excluded-key-value/);
+  assert.equal((await createWebBackup(target, records, withLock).importBundle(backup)).hasProfile, true);
+  assert.deepEqual(JSON.parse(target.getItem(author)!), profile);
+});
