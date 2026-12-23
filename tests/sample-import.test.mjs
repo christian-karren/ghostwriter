@@ -64,6 +64,17 @@ test("HTML mail drops nested quote and signature markup but keeps an inline answ
   assert.equal(messages[0].content, "My note & plan.\n\nMy inline answer.");
 });
 
+test("mail preserves replies below a blockquote and prefers the plain-text alternative", async () => {
+  const html = "<p>On Dec 1, Pat wrote:</p><blockquote><p>Old question.</p></blockquote><p>HTML reply.</p>";
+  const headers = "From: me@example.test\nContent-Type: ";
+  const multipart = headers + 'multipart/alternative; boundary="reply"\n\n' +
+    "--reply\nContent-Type: text/plain\n\nOn Dec 1, Pat wrote:\n> Old question.\nPlain reply.\n" +
+    "--reply\nContent-Type: text/html\n\n" + html + "\n--reply--";
+  const addresses = senderAddresses("me@example.test");
+  assert.equal((await inspectSentMail(multipart, addresses)).messages[0]?.content, "Plain reply.");
+  assert.equal((await inspectSentMail(headers + "text/html\n\n" + html, addresses)).messages[0]?.content, "HTML reply.");
+});
+
 test("mail review reports attribution and exclusions and selects recent substantive samples", async () => {
   const first = "I will bring the notes and put the new agenda next to the door.";
   const second = "The room opens early so I will set out chairs before the meeting begins.";

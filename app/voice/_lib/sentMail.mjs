@@ -75,7 +75,7 @@ function htmlText(html) {
         depth = 1;
         quotedTag = tag;
       }
-      chunks.push("\n");
+      chunks.push("\n>\n");
       continue;
     }
     chunks.push(token);
@@ -146,9 +146,7 @@ export async function inspectSentMail(source, addresses, { limit = 30, existing 
     const from = email.from?.address?.toLowerCase() ?? "";
     if (from) detectedSenders.add(from);
     if (!addresses.has(from)) { counts.skippedSender++; continue; }
-    const html = email.html ?? "";
-    const preferHtml = /<blockquote\b/i.test(html) || HTML_QUOTE.test(html) || HTML_THREAD_END.test(html);
-    const content = stripSentBody(preferHtml ? htmlText(html) : email.text || htmlText(html), fromMbox);
+    const content = stripSentBody(email.text || htmlText(email.html || ""), fromMbox);
     if (!content) { counts.skippedEmpty++; continue; }
     if (existing?.has(content)) { counts.duplicates++; continue; }
     const sourceDate = Date.parse(email.date ?? "");
