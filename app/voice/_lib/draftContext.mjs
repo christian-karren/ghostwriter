@@ -5,6 +5,8 @@ const MAX_HISTORY_TURNS = 8;
 const MAX_HISTORY_BYTES = 8_192;
 const encoder = new TextEncoder();
 
+export const TIGHTEN_SELECTION_INSTRUCTION = "Tighten this passage, keeping my meaning and voice.";
+
 /** @param {string} request @param {string} [editInstruction] @param {string} [context] */
 export function draftExampleQuery(request, editInstruction, context) {
   return [request, editInstruction, context?.slice(0, 2000)].join(" ");

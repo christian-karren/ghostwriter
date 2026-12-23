@@ -8,11 +8,19 @@ import { Icon, IconButton } from "./Icon";
 
 const formats = [{ id: "email", name: "Email" }, { id: "tweet", name: "Post / thread" }, { id: "blog", name: "Blog post" }] as const;
 
-export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLocked, onVoice, onFormat, onAttach, onBlank, uploading, busy, contextPreview, contextError, sourcesHref }: {
+type ContextPreview = ReturnType<typeof buildContextPreview>;
+
+function ExampleList({ examples, sourcesHref }: { examples: ContextPreview["examples"]; sourcesHref: string }) {
+  return examples.length ? examples.map((example) => <details key={example.id}>
+    <summary>{example.name}</summary><p>{example.excerpt}</p>
+  </details>) : <Link href={sourcesHref}>Add voice examples</Link>;
+}
+
+export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLocked, onVoice, onFormat, onAttach, onBlank, uploading, busy, contextPreview, tightenExamples, contextError, sourcesHref }: {
   voiceId: string; format: WritingFormat; voices: { id: string; name: string }[];
   voiceLocked: boolean; formatLocked: boolean; onVoice: (id: string) => void; onFormat: (format: WritingFormat) => void;
   onAttach: () => void; onBlank?: () => void; uploading: boolean; busy: boolean;
-  contextPreview?: ReturnType<typeof buildContextPreview>; contextError: boolean; sourcesHref: string;
+  contextPreview?: ContextPreview; tightenExamples?: ContextPreview["examples"]; contextError: boolean; sourcesHref: string;
 }) {
   const [menu, setMenu] = useState<"voice" | "format" | "context" | null>(null);
   const root = useRef<HTMLDivElement>(null);
@@ -82,11 +90,13 @@ export function ComposerTools({ voiceId, format, voices, voiceLocked, formatLock
       <h3>What will the model see?</h3>
       {contextPreview ? <>
         <section>
-          <h4>Voice examples</h4>
-          {contextPreview.examples.length ? contextPreview.examples.map((example) => <details key={example.id}>
-            <summary>{example.name}</summary><p>{example.excerpt}</p>
-          </details>) : <Link href={sourcesHref}>Add voice examples</Link>}
+          <h4>{tightenExamples ? "Voice examples for your instructions" : "Voice examples"}</h4>
+          <ExampleList examples={contextPreview.examples} sourcesHref={sourcesHref} />
         </section>
+        {tightenExamples && <section>
+          <h4>Voice examples for Tighten selection</h4>
+          <ExampleList examples={tightenExamples} sourcesHref={sourcesHref} />
+        </section>}
         <section>
           <h4>For this draft only</h4>
           {contextPreview.draftOnlyAttachments.length ? contextPreview.draftOnlyAttachments.map((item) => <details key={item.id}>

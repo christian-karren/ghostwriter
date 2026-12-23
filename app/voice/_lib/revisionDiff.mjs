@@ -1,5 +1,5 @@
-const TOKEN = /\s+|[$€£]?\p{N}+(?:[.,:/-]\p{N}+)*(?:%|[ap]\.?m\.?(?!\p{L}))?|\p{L}+(?:['’]\p{L}+)*|[^]/gu;
-const DETAILS = /[$€£]?\p{N}+(?:[.,:/-]\p{N}+)*(?:\s?[ap]\.?m\.?(?!\p{L})|%)?|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|will|won['’]t|promise|confirm|deliver|ship|deadline|agree|guarantee|commit)\b/giu;
+const TOKEN = /\s+|[+−-]?[$€£]?\p{N}+(?:[.,:/-]\p{N}+)*(?:%|[ap]\.?m\.?(?!\p{L}))?|\p{L}+(?:['’]\p{L}+)*|[^]/gu;
+const DETAILS = /[+−-]?[$€£]?\p{N}+(?:[.,:/-]\p{N}+)*(?:\s?[ap]\.?m\.?(?!\p{L})|%)?|\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday|january|february|march|april|may|june|july|august|september|october|november|december|will|won['’]t|promise|confirm|deliver|ship|deadline|agree|guarantee|commit)\b/giu;
 const CAPITALIZED = /\p{Lu}[\p{L}\p{M}]*/gu;
 const MAX_LCS_CELLS = 4_000_000;
 
