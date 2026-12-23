@@ -268,12 +268,12 @@ pub async fn import_bundle(root: &DataRoot, bundle_json: &str) -> AppResult<Rest
         staged.push((path, bytes));
     }
     let _lock = studio::lock(root).await?;
+    for (path, bytes) in staged {
+        write_atomic(&path, &bytes).await?;
+    }
     if let Some(state) = payload.studio {
         studio::write_locked(root, &state, None).await?;
         summary.drafts = state.drafts.len();
-    }
-    for (path, bytes) in staged {
-        write_atomic(&path, &bytes).await?;
     }
     Ok(summary)
 }
@@ -291,6 +291,52 @@ pub async fn import_backup(app: AppHandle, bundle_json: String) -> AppResult<Res
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn backup_file_errors_leave_existing_drafts_untouched() {
+        let source = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        let target = DataRoot(std::env::temp_dir().join(uuid::Uuid::now_v7().to_string()));
+        let existing = studio::tests::snapshot("keep this draft");
+        studio::write(&source, &studio::tests::snapshot("backup draft"), Some(0))
+            .await
+            .unwrap();
+        studio::write(&target, &existing, Some(0)).await.unwrap();
+        write_atomic(&source.samples_raw().join("test.pdf"), b"sample")
+            .await
+            .unwrap();
+        write_atomic(&source.settings(), br#"{"temperature":0.5}"#)
+            .await
+            .unwrap();
+        let bundle_json = export_bundle(&source).await.unwrap();
+
+        let mut bundle: Bundle = serde_json::from_str(&bundle_json).unwrap();
+        let mut payload: Payload = serde_json::from_str(&bundle.payload).unwrap();
+        payload
+            .files
+            .insert("settings.json".into(), "invalid base64!".into());
+        bundle.payload = serde_json::to_string(&payload).unwrap();
+        bundle.checksum = sha256_hex(bundle.payload.as_bytes());
+        assert!(
+            import_bundle(&target, &serde_json::to_string(&bundle).unwrap())
+                .await
+                .is_err()
+        );
+        assert!(!target.samples_raw().join("test.pdf").exists());
+
+        tokio::fs::create_dir_all(target.samples_raw().join("test.pdf"))
+            .await
+            .unwrap();
+        assert!(matches!(
+            import_bundle(&target, &bundle_json).await,
+            Err(AppError::Io(_))
+        ));
+        let studio = studio::read(&target).await.unwrap();
+        assert_eq!(studio.revision, 1);
+        assert_eq!(studio.state, Some(existing));
+        for root in [source, target] {
+            tokio::fs::remove_dir_all(&root.0).await.unwrap();
+        }
+    }
 
     #[tokio::test]
     async fn restore_raw_studio_recovery_copy() {
