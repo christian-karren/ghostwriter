@@ -201,6 +201,12 @@ pub(crate) async fn lock(root: &DataRoot) -> AppResult<std::fs::File> {
     .map_err(|_| invalid("could not lock storage"))?
 }
 
+fn current_revision(meta: &Metadata, recovered: bool) -> AppResult<u64> {
+    meta.revision
+        .checked_add(if recovered { 2 } else { 0 })
+        .ok_or_else(|| invalid("revision overflow"))
+}
+
 async fn read_files(root: &DataRoot) -> AppResult<(StudioRead, Option<Metadata>)> {
     let mut recovered = false;
     let Some(meta) = recover(
@@ -220,6 +226,7 @@ async fn read_files(root: &DataRoot) -> AppResult<(StudioRead, Option<Metadata>)
             None,
         ));
     };
+    let revision = current_revision(&meta, recovered)?;
     let mut drafts = Vec::new();
     for id in &meta.draft_ids {
         let name = draft_name(id)?;
@@ -241,7 +248,7 @@ async fn read_files(root: &DataRoot) -> AppResult<(StudioRead, Option<Metadata>)
                 drafts,
                 jobs: meta.jobs.clone(),
             }),
-            revision: meta.revision,
+            revision,
             recovered_from_last_good: recovered,
         },
         Some(meta),
@@ -291,7 +298,9 @@ async fn save(
     let meta_path = root.studio_meta();
     let backup_path = root.studio_last_good_dir().join("state.json");
     let previous = recover(&meta_path, &backup_path, valid_meta, &mut recovered).await?;
-    let revision = previous.as_ref().map_or(0, |meta| meta.revision);
+    let revision = previous
+        .as_ref()
+        .map_or(Ok(0), |meta| current_revision(meta, recovered))?;
     if expected_revision.is_some_and(|expected| expected != revision) {
         return Err(AppError::Proxy("CONFLICT: Studio changed in another window. Copy or export this draft before reloading.".into()));
     }
@@ -302,7 +311,7 @@ async fn save(
         draft_ids: ids,
         jobs: state.jobs.clone(),
         revision: revision
-            .checked_add(if recovered { 2 } else { 1 })
+            .checked_add(1)
             .ok_or_else(|| invalid("revision overflow"))?,
         migrated_at: if migrating {
             Some(chrono::Utc::now().timestamp_millis() as u64)
@@ -326,13 +335,11 @@ async fn save(
             .iter()
             .filter_map(|job| job["id"].as_str())
             .collect();
-        let previous_count = last_good.jobs.len();
         last_good
             .jobs
             .retain(|job| job["id"].as_str().is_some_and(|id| retained.contains(id)));
-        if !recovered || last_good.jobs.len() != previous_count {
-            write_atomic_string(&backup_path, &serde_json::to_string(&last_good)?).await?;
-        }
+        last_good.revision = revision;
+        write_atomic_string(&backup_path, &serde_json::to_string(&last_good)?).await?;
     }
     write_atomic_string(&meta_path, &serde_json::to_string(&meta)?).await?;
     Ok(meta)
@@ -415,12 +422,22 @@ pub(crate) mod tests {
         })).collect();
         assert_eq!(write(&root, &state, Some(0)).await.unwrap(), 1);
         assert_eq!(read(&root).await.unwrap().state.as_ref(), Some(&state));
+        let stale = state.clone();
         state.jobs.remove(0);
         assert_eq!(write(&root, &state, Some(1)).await.unwrap(), 2);
         tokio::fs::write(root.studio_meta(), b"{").await.unwrap();
         let restored = read(&root).await.unwrap();
         assert!(restored.recovered_from_last_good);
-        assert_eq!(restored.state, Some(state));
+        assert_eq!(restored.state.as_ref(), Some(&state));
+        assert!(write(&root, &stale, Some(1))
+            .await
+            .unwrap_err()
+            .to_string()
+            .starts_with("CONFLICT:"));
+        assert_eq!(
+            write(&root, &state, Some(restored.revision)).await.unwrap(),
+            restored.revision + 1
+        );
         tokio::fs::remove_dir_all(&root.0).await.unwrap();
     }
 
