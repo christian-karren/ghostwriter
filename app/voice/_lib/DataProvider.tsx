@@ -10,7 +10,7 @@ import {
   type ReactNode,
 } from "react";
 
-import { clearStaleDerivedProfile } from "./profile";
+import { clearStaleDerivedProfile, isProfileStale } from "./profile";
 import {
   listGenerations,
   loadCorrections,
@@ -107,10 +107,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
 
   const value = useMemo<DataContextValue | null>(() => {
     if (settings === null || corrections === null) return null;
+    const hasPersonalSources = samples.some((sample) => (sample.voiceId ?? "self") === "self");
     return {
       samples,
       settings,
-      profile,
+      profile: profile?.userEdited || (profile && hasPersonalSources && !isProfileStale(profile, samples)) ? profile : null,
       corrections,
       generations,
       refreshSamples,

@@ -230,7 +230,7 @@ export function SampleImport({ onSaved, allowAuthors = true, targetVoice }: {
           existing.add(content);
           if (item.format === "email") existingEmail.add(content);
           saved++;
-          if (saved === 1) invalidateScopedProfile(voiceId);
+          invalidateScopedProfile(voiceId, { preserveCompleted: true });
         }
         setEntries((previous) => previous.filter((entry) => entry.id !== item.id));
       }

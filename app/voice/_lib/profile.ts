@@ -12,8 +12,9 @@ type CompletedCache = { fingerprint: string; profile: ScopedProfile };
 type ProfileCache = CompletedCache & { complete?: boolean; previous?: CompletedCache };
 const cacheKey = (voiceId: VoiceId) => `gw.voice-profile.v2:${voiceId}`;
 
-export function invalidateScopedProfile(voiceId: VoiceId) {
+export function invalidateScopedProfile(voiceId: VoiceId, { preserveCompleted = false } = {}) {
   pending.delete(voiceId);
+  if (preserveCompleted) return;
   memoryCache.delete(voiceId);
   try {
     localStorage.removeItem(cacheKey(voiceId));
@@ -25,10 +26,10 @@ export async function clearStaleDerivedProfile(
   samples: SampleMeta[],
   save: (profile: VoiceProfile, force: boolean) => Promise<void>,
 ) {
-  if (!profile || profile.userEdited ||
-    (samples.some((sample) => (sample.voiceId ?? "self") === "self") && !isProfileStale(profile, samples))) return false;
+  const hasPersonalSources = samples.some((sample) => (sample.voiceId ?? "self") === "self");
+  if (!hasPersonalSources) invalidateScopedProfile("self");
+  if (!profile || profile.userEdited || (hasPersonalSources && !isProfileStale(profile, samples))) return false;
   await save({ profile: "", sampleIds: [], generatedAt: 0, model: "", sampleFingerprint: "" }, false);
-  invalidateScopedProfile("self");
   return true;
 }
 

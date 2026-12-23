@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { registerHooks } from "node:module";
 import { test } from "node:test";
+import { profileFingerprint } from "../app/voice/_lib/scopedVoice.mjs";
 
 const profileUrl = new URL("../app/voice/_lib/profile.ts", import.meta.url).href;
 registerHooks({ resolve(specifier, context, nextResolve) {
@@ -34,7 +35,8 @@ test("partial profile cache survives a failed request but is never exposed as a 
 
 test("interrupted updates retain exactly the last completed profile across reload and source removal", async (t) => {
   let values = new Map();
-  globalThis.localStorage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value) };
+  globalThis.localStorage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key) };
   t.after(() => { delete globalThis.localStorage; });
   let calls = 0;
   t.mock.method(globalThis, "fetch", async () => [4, 6].includes(++calls)
@@ -43,6 +45,13 @@ test("interrupted updates retain exactly the last completed profile across reloa
   const original = [{ id: "email", voiceId: "self", format: "email", content: "Synthetic email." }];
   const completed = await refreshScopedProfile("self", original);
   const added = [...original, { id: "blog", voiceId: "self", format: "blog", content: "Synthetic blog." }];
+  invalidateScopedProfile("self", { preserveCompleted: true });
+  const legacy = { profile: completed.core, sampleIds: ["email"], sampleFingerprint: profileFingerprint(original) };
+  const clear = t.mock.fn(async () => {});
+  assert.equal(await clearStaleDerivedProfile(legacy, added, clear), true);
+  assert.equal(clear.mock.calls.length, 1, "Stale derived guidance is still cleared from legacy storage");
+  assert.equal(readScopedProfile("self", added), undefined);
+  assert.deepEqual(readScopedProfile("self", original), completed);
   await assert.rejects(refreshScopedProfile("self", added), /daily quota/);
   values = new Map(JSON.parse(JSON.stringify([...values])));
   assert.equal(readScopedProfile("self", added), undefined, "Never expose an old profile for changed sources");
@@ -50,6 +59,7 @@ test("interrupted updates retain exactly the last completed profile across reloa
   assert.equal(calls, 4, "Removing the addition must not require another model call");
 
   added[1] = { ...added[1], content: "Changed synthetic blog." };
+  invalidateScopedProfile("self", { preserveCompleted: true });
   await assert.rejects(refreshScopedProfile("self", added), /daily quota/);
   const cached = JSON.parse(values.get("gw.voice-profile.v2:self"));
   assert.deepEqual(cached.previous.profile, completed);
@@ -60,6 +70,8 @@ test("interrupted updates retain exactly the last completed profile across reloa
   assert.equal(resumed.core, "Notes 7.");
   assert.deepEqual(readScopedProfile("self", added), resumed);
   assert.equal(JSON.parse(values.get("gw.voice-profile.v2:self")).previous, undefined);
+  assert.equal(await clearStaleDerivedProfile(null, [], clear), false);
+  assert.equal(values.has("gw.voice-profile.v2:self"), false, "No sources remain even though no legacy profile needed clearing");
 });
 
 test("completed voice analysis remains readable in memory when localStorage is full", async (t) => {

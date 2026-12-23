@@ -119,7 +119,7 @@ function Documents({ voiceId, sources, importing, openId, setOpenId }: {
     setError(""); setRemoving(true);
     try {
       await deleteSample(source.id);
-      invalidateScopedProfile(voiceId);
+      invalidateScopedProfile(voiceId, { preserveCompleted: sources.some((item) => item.id !== source.id) });
       if (openId === source.id) setOpenId();
       await refreshSamples();
     } catch (error) { setError(errorText(error)); }
@@ -168,7 +168,7 @@ function SourceEditor({ source, voiceId }: { source: SampleMeta; voiceId: string
       setLoading(true); setError(""); setNotice("");
       try {
         const updated = await updateSample(id, { name: sample.name.trim(), format: sampleFormat(sample), text: sample.extractedPath ? undefined : sample.content });
-        if (sourceChangedForAnalysis(source, updated)) invalidateScopedProfile(voiceId);
+        if (sourceChangedForAnalysis(source, updated)) invalidateScopedProfile(voiceId, { preserveCompleted: true });
         await refreshSamples();
         setNotice("Changes saved.");
       } catch (error) { setError(errorText(error)); }
