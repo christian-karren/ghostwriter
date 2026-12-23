@@ -236,6 +236,23 @@ test("web backup includes author-scoped profiles without exporting credentials",
   assert.deepEqual(JSON.parse(target.getItem(author)!), profile);
 });
 
+test("web backups preserve Unicode author slugs and names containing secret", async () => {
+  const source = memoryLocal();
+  const target = memoryLocal();
+  const records = memoryRecords({ samples: [], generations: [] });
+  const authors = ["gw.voice-profile.v2:author:竹", "gw.voice-profile.v2:author:secret-writer"];
+  const profile = { fingerprint: "sample", profile: { summary: "Author writing" } };
+  for (const author of authors) {
+    source.setItem(author, JSON.stringify({ ...profile, profile: { ...profile.profile, clientSecret: "synthetic-credential" } }));
+  }
+  source.setItem("gw.voice-profile.v2:secret", JSON.stringify({ value: "synthetic-credential" }));
+  const backup = await createWebBackup(source, records, withLock).exportBundle();
+  assert.doesNotMatch(backup, /synthetic-credential|clientSecret/);
+  await createWebBackup(target, records, withLock).importBundle(backup);
+  for (const author of authors) assert.deepEqual(JSON.parse(target.getItem(author)!), profile);
+  assert.equal(target.getItem("gw.voice-profile.v2:secret"), null);
+});
+
 test("Settings restore accepts a raw recovery export, even before IndexedDB is available", async () => {
   const target = memoryLocal();
   const state = draftLibrary();

@@ -155,7 +155,19 @@ function correctionEvents(value: unknown): { id: string }[] {
 }
 
 function allowedWebKey(key: string) {
-  return WEB_KEYS.some((allowed) => key === allowed) || /^gw\.voice-profile\.v2:(?:author:)?[a-zA-Z0-9_-]+$/.test(key);
+  return WEB_KEYS.some((allowed) => key === allowed) ||
+    /^gw\.voice-profile\.v2:(?:self|author:[\p{L}\p{M}\p{N}]+(?:-[\p{L}\p{M}\p{N}]+)*)$/u.test(key);
+}
+
+function sanitizeWebPayload(value: unknown, reject = false): unknown {
+  if (!record(value) || !record(value.local)) return withoutSecrets(value, reject);
+  const { local, ...fields } = value;
+  const sanitized = Object.entries(local).flatMap(([key, entry]) => {
+    if (allowedWebKey(key)) return [[key, withoutSecrets(entry, reject)]];
+    if (reject) throw new Error("Backup contains an unexpected storage key.");
+    return [];
+  });
+  return { ...(withoutSecrets(fields, reject) as Record<string, unknown>), local: Object.fromEntries(sanitized) };
 }
 
 export function createWebBackup(local: BackupLocal, store: WebBackupStore, withLock: WithLock = browserLock) {
@@ -168,7 +180,7 @@ export function createWebBackup(local: BackupLocal, store: WebBackupStore, withL
           return raw === null ? [] : [[key, JSON.parse(raw) as unknown]];
         });
         const studio = webSnapshot(local.getItem(STUDIO_KEY)).state;
-        return JSON.stringify(withoutSecrets({ storage: "web", studio: studio && JSON.parse(exportRecoveryJson(studio)),
+        return JSON.stringify(sanitizeWebPayload({ storage: "web", studio: studio && JSON.parse(exportRecoveryJson(studio)),
           local: Object.fromEntries(entries), ...await store.read() }));
       });
       return JSON.stringify({ format: FORMAT, version: 1, exportedAt: Date.now(), checksum: await checksum(payload), payload });
@@ -186,7 +198,7 @@ export function createWebBackup(local: BackupLocal, store: WebBackupStore, withL
         throw new Error("Unsupported backup format or version.");
       }
       if (bundle.checksum !== await checksum(bundle.payload)) throw new Error("Backup checksum mismatch; nothing was restored.");
-      const data = withoutSecrets(JSON.parse(bundle.payload), true);
+      const data = sanitizeWebPayload(JSON.parse(bundle.payload), true);
       if (!record(data) || data.storage !== "web") throw new Error("This backup is not from the web app.");
       if (!record(data.local) || !Object.entries(data.local).every(([key, value]) => allowedWebKey(key) && record(value)) ||
           !Array.isArray(data.samples) || !data.samples.every((s) => record(s) && typeof s.id === "string" && record(s.meta) && s.id === s.meta.id && typeof s.content === "string") ||
