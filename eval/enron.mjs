@@ -100,11 +100,27 @@ if (dryRun) {
   const ledger = process.env.GW_EVAL_USAGE_FILE || join(homedir(), ".ghostwriter-enron-usage.json");
   const lock = `${ledger}.lock`;
   const fd = openSync(lock, "wx", 0o600);
+  const release = () => {
+    closeSync(fd);
+    unlinkSync(lock);
+  };
+  const exitOnSignal = (code) => {
+    try {
+      release();
+    } finally {
+      process.exit(code);
+    }
+  };
+  const interrupt = () => exitOnSignal(130);
+  const terminate = () => exitOnSignal(143);
+  process.once("SIGINT", interrupt);
+  process.once("SIGTERM", terminate);
   try {
     await evaluate(await loadDataset(), key, ledger);
   } finally {
-    closeSync(fd);
-    unlinkSync(lock);
+    process.off("SIGINT", interrupt);
+    process.off("SIGTERM", terminate);
+    release();
   }
 }
 
