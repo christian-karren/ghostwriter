@@ -4,7 +4,7 @@ import { readScopedProfile } from "./profile";
 import { draftingGuidance } from "./correctionMemory.mjs";
 import { boundedDraftHistory, draftExampleQuery, draftExamples } from "./draftContext.mjs";
 import { voicePatternRates } from "./voiceRetry.mjs";
-import { scopedSystemPrompt } from "./scopedVoice.mjs";
+import { isProfileStale, scopedSystemPrompt } from "./scopedVoice.mjs";
 import { emailIdentityInstruction, inferEmailIdentity, NO_PLACEHOLDERS } from "./emailIdentity.mjs";
 import { STRUCTURED_EMAIL_INSTRUCTION } from "./emailDraft.mjs";
 
@@ -57,10 +57,12 @@ export async function buildDraftRequest(opts: {
   const evidence = [...new Set(examples.map((s) => s.content.trim()).filter(Boolean))];
   const styleRates = voicePatternRates(evidence);
   const { guidance, lessons } = draftingGuidance(corrections, { voiceId, format });
+  const legacyCore = profile && (profile.userEdited || (samples.length > 0 && !isProfileStale(profile, samples)))
+    ? profile.profile : undefined;
   const systemPrompt = scopedSystemPrompt({
     format, query: draftExampleQuery(request, selection?.instruction, context),
     samples: examples,
-    core: profile?.userEdited ? profile.profile : scoped?.core ?? profile?.profile,
+    core: profile?.userEdited ? legacyCore : scoped?.core ?? legacyCore,
     formatProfile: scoped?.formats[format]?.text,
     lessons, generalGuidance: guidance, selection: Boolean(selection),
   });

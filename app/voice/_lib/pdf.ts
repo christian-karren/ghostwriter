@@ -28,7 +28,10 @@ export async function extractPdfText(file: File): Promise<string> {
       if (pageText) pages.push(pageText);
     }
 
-    return pages.join("\n\n").trim();
+    if (doc.numPages && !pages.length) {
+      throw new Error("This PDF has no readable text. If it is scanned, extract its text before importing.");
+    }
+    return pages.join("\n\n");
   } finally {
     await doc.cleanup().catch(() => {});
     await doc.destroy().catch(() => {});

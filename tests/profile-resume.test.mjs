@@ -6,7 +6,7 @@ const profileUrl = new URL("../app/voice/_lib/profile.ts", import.meta.url).href
 registerHooks({ resolve(specifier, context, nextResolve) {
   return nextResolve(context.parentURL === profileUrl && specifier === "./openai" ? "./openai.ts" : specifier, context);
 } });
-const { readScopedProfile, refreshScopedProfile } = await import(profileUrl);
+const { clearStaleDerivedProfile, invalidateScopedProfile, isProfileStale, readScopedProfile, refreshScopedProfile } = await import(profileUrl);
 
 test("partial profile cache survives a failed request but is never exposed as a complete voice", async (t) => {
   let values = new Map();
@@ -80,4 +80,56 @@ test("completed voice analysis remains readable in memory when localStorage is f
   const second = await refreshScopedProfile("author:test", samples);
   assert.deepEqual(second, result);
   assert.equal(calls, 2, "Cached in-memory profile prevents repeat calls when storage is full");
+  invalidateScopedProfile("author:test");
+  assert.equal(readScopedProfile("author:test", samples), undefined);
+});
+
+test("last personal sample removal clears only machine guidance and the self cache", async (t) => {
+  const storage = new Map([["gw.voice-profile.v2:self", "{}"], ["gw.voice-profile.v2:author:test", "{}"]]);
+  globalThis.localStorage = { removeItem: (key) => storage.delete(key) };
+  t.after(() => { delete globalThis.localStorage; });
+  const derived = { profile: "Machine notes", sampleIds: ["personal"], generatedAt: 10, model: "stub" };
+  const corrections = [{ lessons: ["Keep the greeting."] }];
+  const state = { profile: derived, corrections };
+  const save = async (next, force) => {
+    assert.equal(force, false);
+    state.profile = next;
+  };
+  const author = { id: "other", voiceId: "author:test", format: "email" };
+  const original = [{ id: "personal" }, author];
+  assert.equal(isProfileStale(derived, original), false);
+  assert.equal(isProfileStale(derived, [author]), true);
+  assert.equal(await clearStaleDerivedProfile(derived, original, save), false);
+  assert.equal(await clearStaleDerivedProfile(derived, [author], save), true);
+  assert.deepEqual(state.profile, { profile: "", sampleIds: [], generatedAt: 0, model: "", sampleFingerprint: "" });
+  assert.equal(storage.has("gw.voice-profile.v2:self"), false);
+  assert.equal(storage.has("gw.voice-profile.v2:author:test"), true);
+  const manual = { ...derived, userEdited: true };
+  state.profile = manual;
+  assert.equal(await clearStaleDerivedProfile(manual, [], save), false);
+  assert.equal(await clearStaleDerivedProfile(null, [], save), false);
+  assert.equal(state.profile, manual);
+  assert.equal(state.corrections, corrections);
+  await assert.rejects(clearStaleDerivedProfile(derived, [], async () => { throw new Error("Write failed"); }), /Write failed/);
+});
+
+test("a running analysis cannot write old source notes after invalidation", async (t) => {
+  const values = new Map();
+  globalThis.localStorage = { getItem: (key) => values.get(key) ?? null, setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key) };
+  t.after(() => { delete globalThis.localStorage; });
+  const started = Promise.withResolvers();
+  const model = Promise.withResolvers();
+  t.mock.method(globalThis, "fetch", () => {
+    started.resolve();
+    return model.promise;
+  });
+  const samples = [{ id: "obsolete", voiceId: "self", format: "email", content: "Synthetic email." }];
+  const analysis = refreshScopedProfile("self", samples);
+  await started.promise;
+  invalidateScopedProfile("self");
+  model.resolve(Response.json({ text: "Obsolete notes.", model: "stub", finishReason: "stop" }));
+  await assert.rejects(analysis, /sources changed/);
+  assert.equal(readScopedProfile("self", samples), undefined);
+  assert.equal(values.has("gw.voice-profile.v2:self"), false);
 });

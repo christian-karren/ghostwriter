@@ -1,9 +1,10 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode } from "react";
-import { recordCorrection, shouldLearnFromEdit } from "../_lib/corrections";
+import { saveConfirmedPreference } from "../_lib/corrections";
 import { useData } from "../_lib/DataProvider";
-import { createOrResumeDraft, exportDraftMarkdown, exportRecoveryJson, finishDraft, removeDraft, STUDIO_KEY, type StudioDraft, type StudioState } from "../_lib/studioState";
+import { createOrResumeDraft, dismissLearningJob, exportDraftMarkdown, exportRecoveryJson, finishDraft, proposeEditForDraft,
+  purgeLearningJob, removeDraft, STUDIO_KEY, type StudioDraft, type StudioState } from "../_lib/studioState";
 import { downloadJson, saveStudioSnapshot, studioStorage } from "../_lib/studioStorage";
 
 type StudioContext = {
@@ -22,6 +23,10 @@ type StudioContext = {
   remove: (id: string) => void;
   select: (id: string) => void;
   finish: (id: string, done?: boolean) => void;
+  proposeEdit: (draftId: string) => void;
+  confirmProposal: (jobId: string, rule: string) => Promise<void>;
+  dismissProposal: (jobId: string) => Promise<void>;
+  purgeLearningCopy: (id: string) => Promise<boolean>;
   retrySave: () => void;
   copyActiveDraft: () => Promise<void>;
   exportRecovery: () => void;
@@ -61,13 +66,13 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return saving;
   }, []);
 
-  const change = useCallback((fn: (state: StudioState) => StudioState) => {
-    if (!stateRef.current) return;
+  const change = useCallback((fn: (state: StudioState) => StudioState, durable = false) => {
+    if (!stateRef.current) return Promise.resolve(false);
     const next = fn(stateRef.current);
-    if (next === stateRef.current) return;
+    if (next === stateRef.current && !durable) return Promise.resolve(false);
     stateRef.current = next;
-    persist(next);
     setState(next);
+    return persist(next, durable);
   }, [persist]);
 
   const applySnapshot = useCallback((snapshot: Awaited<ReturnType<ReturnType<typeof studioStorage>["load"]>>) => {
@@ -106,26 +111,42 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("beforeunload", warn);
   }, [saveStatus]);
 
-  useEffect(() => {
-    const job = state?.jobs.find((j) => j.status === "pending");
-    if (!job || learning.current || saveStatus !== "saved") return;
+  async function confirmProposal(jobId: string, rule: string) {
+    const job = stateRef.current?.jobs.find((j) => j.id === jobId && j.status === "proposed");
+    if (!job) throw new Error("This proposal is no longer available.");
+    if (learning.current) throw new Error("Wait for the current preference to finish saving.");
     learning.current = true;
     setLearningId(job.id);
-    void (async () => {
+    try {
+      await saveConfirmedPreference({
+        id: job.id, request: job.request, draft: job.before ?? job.draft, rewrite: job.after ?? job.rewrite,
+        voiceId: job.voiceId, format: job.format, rule,
+      });
+      const saved = await purgeLearningCopy(jobId);
+      const message = saved ? "Preference remembered for future drafts in this format."
+        : "Preference remembered. Retry saving the studio to remove the learning copy from device storage.";
       try {
-        const result = await recordCorrection({ id: job.id, request: job.request, draft: job.draft, rewrite: job.rewrite,
-          format: job.format, voiceId: job.voiceId });
-        change((s) => ({ ...s, jobs: s.jobs.map((j) => j.id === job.id
-          ? { ...j, status: "done", lessons: result.correction.lessons.length, error: result.digestError } : j) }));
-        setNotice(result.digestError ? "Lessons saved; the memory summary could not update. View memory for details."
-          : `Learned ${result.correction.lessons.length} style ${result.correction.lessons.length === 1 ? "rule" : "rules"} from your edits.`);
         await refreshCorrections();
-      } catch (error) {
-        change((s) => ({ ...s, jobs: s.jobs.map((j) => j.id === job.id
-          ? { ...j, status: "failed", error: error instanceof Error ? error.message : String(error) } : j) }));
-      } finally { learning.current = false; setLearningId(null); }
-    })();
-  }, [state, saveStatus, change, refreshCorrections, learningId]);
+        setNotice(message);
+      } catch {
+        setNotice(`${message} The preference list could not refresh.`);
+      }
+    } finally {
+      learning.current = false;
+      setLearningId(null);
+    }
+  }
+
+  function purgeLearningCopy(id: string) {
+    return change((s) => purgeLearningJob(s, id), true);
+  }
+
+  async function dismissProposal(jobId: string) {
+    if (learning.current) return;
+    const saved = await change((s) => dismissLearningJob(s, jobId), true);
+    setNotice(saved ? "No preference saved. Your edit stays in this draft."
+      : "No preference saved. Retry saving the studio to remove the learning copy from device storage.");
+  }
 
   const edit = useCallback((id: string, fn: (draft: StudioDraft) => StudioDraft) => {
     change((s) => ({ ...s, drafts: s.drafts.map((d) => d.id === id ? fn(d) : d) }));
@@ -139,7 +160,22 @@ export function StudioProvider({ children }: { children: ReactNode }) {
     saveError, saveStatus, loadError, learningId, notice, memoryOpen, setMemoryOpen, change, edit, create, reloadStudio,
     remove: (id) => { change((s) => removeDraft(s, id)); setNotice("Draft deleted. Learned voice guidance is unchanged."); },
     select: (id) => change((s) => ({ ...s, activeId: id })),
-    finish: (id, done = false) => change((s) => finishDraft(s, id, shouldLearnFromEdit, done)),
+    finish: (id, done = false) => change((s) => {
+      const next = finishDraft(s, id, undefined, done);
+      if (next.jobs.length > s.jobs.length) setNotice("Review proposed preferences in Voice & memory. Nothing was remembered.");
+      return next;
+    }),
+    proposeEdit: (id) => {
+      change((s) => {
+        const next = proposeEditForDraft(s, id);
+        setNotice(next !== s ? "Review the proposed preference. Nothing was remembered."
+          : s.jobs.some((job) => job.status === "proposed" && job.draftId === id)
+            ? "Review the proposed preference below." : "No new edit to propose for this draft.");
+        return next;
+      });
+      setMemoryOpen(true);
+    },
+    confirmProposal, dismissProposal, purgeLearningCopy,
     retrySave: () => { if (stateRef.current) persist(stateRef.current); },
     copyActiveDraft: async () => {
       const current = stateRef.current;

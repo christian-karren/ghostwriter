@@ -13,7 +13,7 @@ const { buildDraftRequest } = await import("../app/voice/_lib/prompt.ts");
 const { generateText } = await import("../app/voice/_lib/openai.ts");
 delete globalThis.window;
 
-function setup(t, samples = []) {
+function setup(t, samples = [], profile = { exists: false }, corrections = []) {
   const sent = [];
   let output = "";
   globalThis.isTauri = true;
@@ -23,9 +23,9 @@ function setup(t, samples = []) {
       const { content, ...meta } = samples.find(({ id }) => id === args.id);
       return { meta, text: content };
     }
-    if (command === "read_profile") return { exists: false };
+    if (command === "read_profile") return profile;
     if (command === "read_settings") return { temperature: 0.7 };
-    if (command === "list_corrections") return [];
+    if (command === "list_corrections") return corrections;
     if (command === "read_corrections_digest") return { exists: false, meta: {} };
     if (command === "generate_text") {
       sent.push(args.input);
@@ -51,6 +51,20 @@ test("fresh email honors explicit names without source identity and keeps client
   assert.equal("emailInstruction" in s.sent[0], false);
   assert.equal("emailContext" in s.sent[0], false);
   assert.equal(s.sent[0].responseFormat, "email");
+});
+
+test("draft requests ignore stale derived advice and keep independent preferences", async (t) => {
+  const profile = { exists: true, markdown: "Always open with the phrase from the removed example.",
+    meta: { sourceSampleIds: ["removed"] }, userEdited: false };
+  setup(t, [], profile, [{ id: "preference", lessons: ["Use a direct opening."] }]);
+  const request = { voiceId: "self", format: "email", request: "Write a note." };
+  const derived = await buildDraftRequest(request);
+  assert.doesNotMatch(derived.systemPrompt, /removed example/);
+  assert.match(derived.systemPrompt, /Use a direct opening/);
+  profile.userEdited = true;
+  const manual = await buildDraftRequest(request);
+  assert.match(manual.systemPrompt, /removed example/);
+  assert.match(manual.systemPrompt, /Use a direct opening/);
 });
 
 test("body-only email revision preserves edited greeting and signature but still rejects placeholders", async (t) => {
