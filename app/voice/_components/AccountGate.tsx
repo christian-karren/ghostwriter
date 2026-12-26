@@ -7,7 +7,7 @@ import { invoke, isTauri } from "@tauri-apps/api/core";
 import { setAccountScope } from "../_lib/accountStorage.mjs";
 
 type Account = { id: string; email: string };
-type AuthStatus = { configured: boolean; account: Account | null };
+type AuthStatus = { configured: boolean; account: Account | null; error: string | null };
 type Phase = "loading" | "web" | AuthStatus;
 
 const AccountContext = createContext<Account | null>(null);
@@ -47,13 +47,29 @@ export function AccountGate({ children }: { children: ReactNode }) {
     }
   }
 
+  async function signOut() {
+    setError("");
+    try {
+      await invoke("sign_out");
+      await load();
+    } catch (error) {
+      setError(String(error));
+    }
+  }
+
   if (phase === "web") return children;
-  if (phase !== "loading" && phase.account) {
+  if (phase !== "loading" && phase.account && !phase.error) {
     return <AccountContext.Provider value={phase.account}>{children}</AccountContext.Provider>;
   }
   return <div className="flex min-h-dvh flex-col items-center justify-center gap-4 px-6 text-center">
     <h1 className="text-lg font-medium tracking-tight">Ghostwriter</h1>
-    {phase !== "loading" && (phase.configured
+    {phase !== "loading" && (phase.account
+      ? <>
+        <p role="alert" className="max-w-md text-sm text-red-700">Could not open writing for {phase.account.email}. {phase.error}</p>
+        <button type="button" className="rounded-full bg-neutral-900 px-4 py-2 text-sm text-white"
+          onClick={() => void signOut()}>Sign out</button>
+      </>
+      : phase.configured
       ? <div className="flex gap-2">
         <button type="button" disabled={waiting} className="rounded-full bg-neutral-900 px-4 py-2 text-sm text-white disabled:opacity-60"
           onClick={() => void signIn()}>{waiting ? "Finish in your browser…" : "Sign in with Google"}</button>

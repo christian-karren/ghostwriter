@@ -35,17 +35,30 @@ async fn root(app: &AppHandle) -> AppResult<DataRoot> {
 struct AuthStatus {
     configured: bool,
     account: Option<Account>,
+    /// Why the signed-in account's folder cannot be used.
+    error: Option<String>,
+}
+
+/// Reported rather than returned as a failure, so the account can still be signed out.
+async fn folder_error(root: AppResult<DataRoot>) -> Option<String> {
+    let opened = match root {
+        Ok(r) => r.ensure_all().await,
+        Err(e) => Err(e),
+    };
+    opened.err().map(|e| e.to_string())
 }
 
 #[tauri::command]
 async fn auth_status(app: AppHandle, auth: State<'_, Auth>) -> AppResult<AuthStatus> {
     let account = auth.account();
-    if account.is_some() {
-        root(&app).await?;
-    }
+    let error = match account {
+        Some(_) => folder_error(DataRoot::resolve(&app)).await,
+        None => None,
+    };
     Ok(AuthStatus {
         configured: auth.configured(),
         account,
+        error,
     })
 }
 
@@ -57,7 +70,6 @@ async fn sign_in(app: AppHandle, auth: State<'_, Auth>) -> AppResult<()> {
             .map_err(|_| AppError::Auth("Could not open your browser.".into()))
     })
     .await?;
-    root(&app).await?;
     Ok(())
 }
 
@@ -450,5 +462,20 @@ mod unsaved_exit_tests {
         assert!(guard.needs_confirmation());
         guard.confirm_exit();
         assert!(!guard.needs_confirmation());
+    }
+}
+
+#[cfg(test)]
+mod auth_status_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn an_unusable_account_folder_is_reported_without_failing() {
+        let base = std::env::temp_dir().join(uuid::Uuid::now_v7().to_string());
+        assert_eq!(folder_error(Ok(DataRoot(base.clone()))).await, None);
+        let file = base.join("not-a-folder");
+        std::fs::write(&file, "").unwrap();
+        assert!(folder_error(Ok(DataRoot(file))).await.is_some());
+        std::fs::remove_dir_all(base).unwrap();
     }
 }
