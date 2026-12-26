@@ -165,6 +165,25 @@ test("a generic fallback greeting requires an explicit recipient and no profile 
   assert.equal(renderStructuredEmail(JSON.stringify(response), inferEmailIdentity([], "self"), "Write an email."), "Tuesday works.");
 });
 
+test("a greeting with no name follows the request and profile, not the source label", () => {
+  const none = inferEmailIdentity([], "self");
+  const named = inferEmailIdentity([{ kind: "sent", content: "Hey Jo,\n\nReady.\n\nThanks,\nNell" }], "self");
+  const bare = inferEmailIdentity([{ kind: "sent", content: "Hey,\n\nReady.\n\nThanks,\nNell" }], "self");
+  const cases = [
+    [none, "Open with just Hi.", part("Hi", "default", ""), "Hi,\n\nTuesday works."],
+    [none, "Open with just hi.", part("Hi", "default", ""), "Hi,\n\nTuesday works."],
+    [none, "Use Hello as the greeting.", part("Hello", "default"), "Hello,\n\nTuesday works."],
+    [none, "Confirm this.", part("Hi", "default", ""), "Tuesday works."],
+    [named, "Confirm Tuesday.", part("Hey", "request"), "Tuesday works."],
+    [named, "Confirm Tuesday.", part("Hey", "request", ""), "Tuesday works."],
+    [bare, "Confirm Tuesday.", part("Hey", "request", ""), "Hey,\n\nTuesday works."],
+  ];
+  for (const [identity, instruction, salutation, expected] of cases) {
+    const response = JSON.stringify(email({ salutation, greetingPunctuation: "," }));
+    assert.equal(renderStructuredEmail(response, identity, instruction), expected, `${instruction} ${salutation.source}`);
+  }
+});
+
 test("an explicitly named-only greeting needs no invented salutation", () => {
   const identity = inferEmailIdentity([], "self");
   const response = email({ recipient: part("Taylor"), greetingPunctuation: "," });
