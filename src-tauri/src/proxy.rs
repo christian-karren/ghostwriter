@@ -244,8 +244,13 @@ fn with_device(
     request
 }
 
-fn with_token(request: reqwest::RequestBuilder, id_token: Option<&str>) -> reqwest::RequestBuilder {
-    match id_token {
+/// The ID token identifies the writer, so a local proxy never receives it.
+fn with_token(
+    request: reqwest::RequestBuilder,
+    url: &Url,
+    id_token: Option<&str>,
+) -> reqwest::RequestBuilder {
+    match id_token.filter(|_| !is_loopback_host(url)) {
         Some(token) => request.bearer_auth(token),
         None => request,
     }
@@ -284,7 +289,8 @@ pub async fn generate(
 ) -> AppResult<GenerateResult> {
     let url = build_endpoint_url(base_url, operation)?;
     let request = with_token(
-        with_device(client.0.post(url).json(input), device_id),
+        with_device(client.0.post(url.clone()).json(input), device_id),
+        &url,
         id_token,
     );
 
@@ -359,7 +365,11 @@ pub async fn check_readiness(
         )
     };
     let request = with_token(
-        with_device(client.0.get(url).timeout(Duration::from_secs(5)), device_id),
+        with_device(
+            client.0.get(url.clone()).timeout(Duration::from_secs(5)),
+            device_id,
+        ),
+        &url,
         id_token,
     );
     let Ok(response) = request.send().await else {
@@ -459,6 +469,29 @@ mod tests {
     use std::net::TcpListener;
     use std::sync::mpsc;
     use std::thread;
+
+    #[test]
+    fn id_token_goes_only_to_a_hosted_service() {
+        let client = reqwest::Client::new();
+        let authorization = |address: &str| {
+            let url = Url::parse(address).unwrap();
+            let request = with_token(client.get(url.clone()), &url, Some("token"));
+            let request = request.build().unwrap();
+            request.headers().get("authorization").cloned()
+        };
+        assert_eq!(
+            authorization("https://proxy.example/draft").unwrap(),
+            "Bearer token"
+        );
+        for local in [
+            "http://127.0.0.1:8787/draft",
+            "http://localhost:8787/health",
+            "http://[::1]:8787/draft",
+            "https://127.0.0.2/draft",
+        ] {
+            assert!(authorization(local).is_none(), "{local}");
+        }
+    }
 
     #[test]
     fn unconfigured_service_fails_before_sending_private_writing() {
@@ -904,10 +937,7 @@ mod tests {
         assert!(captured.headers.iter().any(|(k, v)| {
             k == "x-ghostwriter-device" && v == "11111111-2222-3333-4444-555555555555"
         }));
-        assert!(captured
-            .headers
-            .iter()
-            .any(|(k, v)| k == "authorization" && v == "Bearer google-id-token"));
+        assert!(captured.headers.iter().all(|(k, _)| k != "authorization"));
         let payload: Value = serde_json::from_str(&captured.body).unwrap();
         assert_eq!(payload["systemPrompt"], "Write concisely.");
         assert_eq!(payload["messages"][0]["content"], "Say hello.");
