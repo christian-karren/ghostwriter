@@ -82,7 +82,12 @@ export function renderStructuredEmail(raw, identity, instruction, recipientConte
     return found ? part.text : "";
   });
   const opener = salutation || (recipient && value(email.salutation.text) ? identity.greeting?.word ?? "Hi" : "");
-  const bare = !recipient && ((email.salutation.source === "profile" && !identity.greeting?.bare) || email.salutation.source === "default");
+  // A greeting with no name needs the request or the profile behind it, whatever its source label says.
+  const asked = email.salutation.quote
+    ? containsQuote(instruction, email.salutation.quote)
+    : containsQuote(instruction.toLowerCase(), value(salutation));
+  const usual = identity.greeting?.bare && value(salutation) === value(identity.greeting.word);
+  const bare = !recipient && !asked && !usual;
   const words = [bare ? "" : opener, recipient].filter(Boolean).join(" ");
   const greeting = words ? words + email.greetingPunctuation : "";
   const signature = [closing, sender].filter(Boolean).join("\n");
