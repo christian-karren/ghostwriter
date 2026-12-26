@@ -88,7 +88,10 @@ export function renderStructuredEmail(raw, identity, instruction, recipientConte
     : containsQuote(instruction.toLowerCase(), value(salutation));
   const usual = identity.greeting?.bare && value(salutation) === value(identity.greeting.word);
   const bare = !recipient && !asked && !usual;
-  const words = [bare ? "" : opener, recipient].filter(Boolean).join(" ");
+  // "Dear Mara" as the salutation must not repeat the recipient.
+  const tail = ` ${value(recipient)}`;
+  const lead = recipient && value(opener).endsWith(tail) ? canonical(opener).replace(/[,!.:]+$/u, "").slice(0, -tail.length) : opener;
+  const words = [bare ? "" : lead, recipient].filter(Boolean).join(" ");
   const greeting = words ? words + email.greetingPunctuation : "";
   const signature = [closing, sender].filter(Boolean).join("\n");
   const text = [greeting, email.body.trim(), signature].filter(Boolean).join("\n\n");
