@@ -184,6 +184,12 @@ test("a greeting with no name follows the request and profile, not the source la
   }
 });
 
+test("a salutation that already names the recipient does not repeat the name", () => {
+  const identity = inferEmailIdentity([], "self");
+  const response = email({ salutation: part("Dear Mara"), recipient: part("Mara"), greetingPunctuation: "," });
+  assert.equal(renderStructuredEmail(JSON.stringify(response), identity, "Open with Dear Mara."), "Dear Mara,\n\nTuesday works.");
+});
+
 test("an explicitly named-only greeting needs no invented salutation", () => {
   const identity = inferEmailIdentity([], "self");
   const response = email({ recipient: part("Taylor"), greetingPunctuation: "," });
