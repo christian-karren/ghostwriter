@@ -84,6 +84,8 @@ function measurements(samples) {
   };
 }
 
+const BRIEF = "Answer in plain text without Markdown: at most 5 lines, each one habit in under 12 words. No preamble, headings, evidence or explanations.";
+
 /** @param {string} instruction @param {unknown} input @param {number} maxOutputTokens */
 function analysisRequest(instruction, input, maxOutputTokens) {
   return {
@@ -141,7 +143,7 @@ export async function buildScopedProfile(samples, generate, previous, checkpoint
     const notes = unfinished?.fingerprint === fingerprint ? [...unfinished.notes] : [];
     for (let start = notes.length * 12; start < examples.length; start += 12) {
       const result = await generate(analysisRequest(
-        "Describe 2–4 distinctive openings or argumentative moves as ordered steps a writer can reproduce on a new topic. For each, name the evidence, when to choose it, and when it would be inappropriate. Capture paragraph rhythm, transitions, exact punctuation spacing and register. Distinguish the author's recurring moves from generic writing advice. Quote only short diagnostic fragments. Do not invent a life story for the author.",
+        `Note the author's recurring openings, moves, rhythm, punctuation and register, not generic writing advice. Do not invent a life story for the author. ${BRIEF}`,
         { format, measurements: measurements(group), examples: examples.slice(start, start + 12) }, 1150,
       ));
       if (result.finishReason === "LENGTH") throw new Error("Voice format analysis was truncated.");
@@ -150,7 +152,7 @@ export async function buildScopedProfile(samples, generate, previous, checkpoint
       save();
     }
     const text = notes.length === 1 ? notes[0] : (await generate(analysisRequest(
-      "Merge these observations into one actionable format profile. Preserve the ordered structural moves, their use conditions, and typography. Discard generic advice.", { format, notes }, 800,
+      `Merge these observations into one format profile. Discard generic advice. ${BRIEF}`, { format, notes }, 800,
     ))).text.trim();
     formats[format] = { fingerprint, text };
     delete pending[format];
@@ -159,7 +161,7 @@ export async function buildScopedProfile(samples, generate, previous, checkpoint
   if (!Object.keys(formats).length) return { core: "", formats };
   const core = !changed && previous?.core ? previous.core :
     (await generate(analysisRequest(
-      "Distill stable voice traits. If there are multiple formats, distinguish common traits from format-specific ones. Do not imply evidence for a format that is missing. Return a short prose profile.",
+      `Distill stable voice traits. Do not imply evidence for a format that is missing. ${BRIEF}`,
       Object.fromEntries(Object.entries(formats).map(([format, { text }]) => [format, text])), 400,
     ))).text.trim();
   return { core, formats };

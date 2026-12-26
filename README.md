@@ -13,7 +13,9 @@ npm run tauri:build
 
 The build writes `Ghostwriter.app` and a `.dmg` under `src-tauri/target/release/bundle/`. Open the disk image, drag **Ghostwriter** into **Applications**, and launch it.
 
-Building and installing the app does not configure AI drafting. An unconfigured release opens and supports manual writing and export, but cannot draft or analyze sources unless the build was configured with a hosted service or you add the optional OpenAI key. A hosted build uses the HTTPS URL supplied as `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL` at build time and does not require a personal API key. No hosted endpoint is deployed by this repository.
+The desktop app requires Google sign-in. Set `GHOSTWRITER_GOOGLE_CLIENT_ID` and `GHOSTWRITER_GOOGLE_CLIENT_SECRET` (a Desktop app OAuth client, see [hosted service setup](server/cloudflare/README.md#google-sign-in)) when building; without them the app cannot be used. Each account gets its own folder under `accounts/` in app data and starts empty. Writing saved by builds without sign-in stays where it was and is not shown.
+
+Building and installing the app does not configure AI drafting. A signed-in app without a drafting service supports manual writing and export, but cannot draft or analyze sources unless the build was configured with a hosted service or you add the optional OpenAI key. A hosted build uses the HTTPS URL supplied as `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL` at build time and does not require a personal API key. No hosted endpoint is deployed by this repository.
 
 **Settings → AI drafting → Optional OpenAI key** overrides the service with a direct OpenAI connection. The key stays in macOS Keychain. The override uses `gpt-4.1-mini`, with a $3.50 cumulative estimated spend cap and a 100-request / 200,000-token UTC-day cap persisted in app data.
 

@@ -1,5 +1,6 @@
 "use client";
 
+import { accountStorage } from "./accountStorage.mjs";
 import { generateText } from "./openai";
 import type { Sample, SampleMeta, VoiceId, VoiceProfile } from "./types";
 import { buildScopedProfile, isProfileStale, profileFingerprint } from "./scopedVoice.mjs";
@@ -17,7 +18,7 @@ export function invalidateScopedProfile(voiceId: VoiceId, { preserveCompleted = 
   if (preserveCompleted) return;
   memoryCache.delete(voiceId);
   try {
-    localStorage.removeItem(cacheKey(voiceId));
+    accountStorage.removeItem(cacheKey(voiceId));
   } catch {}
 }
 
@@ -55,7 +56,7 @@ function readCache(voiceId: VoiceId): ProfileCache | undefined {
   const fallback = memoryCache.get(voiceId);
   if (fallback) return fallback;
   try {
-    return JSON.parse(localStorage.getItem(cacheKey(voiceId)) ?? "null") ?? undefined;
+    return JSON.parse(accountStorage.getItem(cacheKey(voiceId)) ?? "null") ?? undefined;
   } catch {
     return undefined;
   }
@@ -63,7 +64,7 @@ function readCache(voiceId: VoiceId): ProfileCache | undefined {
 
 function writeCache(voiceId: VoiceId, value: ProfileCache) {
   try {
-    localStorage.setItem(cacheKey(voiceId), JSON.stringify(value));
+    accountStorage.setItem(cacheKey(voiceId), JSON.stringify(value));
     memoryCache.delete(voiceId);
   } catch {
     memoryCache.set(voiceId, value);

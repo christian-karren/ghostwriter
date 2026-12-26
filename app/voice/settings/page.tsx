@@ -1,10 +1,12 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 
 import { isTauriEnv, openDataDir, saveSettings } from "../_lib/storage";
 import { useData } from "../_lib/DataProvider";
 import { useStudio } from "../_components/StudioProvider";
+import { useAccount } from "../_components/AccountGate";
 import { formatBackupFilename } from "../_lib/studioState";
 import { downloadJson, exportFullBackup, importFullBackup } from "../_lib/studioStorage";
 import { hasOpenAIKey, removeOpenAIKey, saveOpenAIKey } from "../_lib/backends/desktopKey";
@@ -89,6 +91,16 @@ export default function SettingsPage() {
   const [backupStatus, setBackupStatus] = useState("");
   const [backupError, setBackupError] = useState("");
   const [recoveryStatus, setRecoveryStatus] = useState("");
+  const account = useAccount();
+
+  async function signOut() {
+    try {
+      await invoke("sign_out");
+      window.location.reload();
+    } catch (error) {
+      setSaveError(String(error));
+    }
+  }
   const backupInput = useRef<HTMLInputElement>(null);
 
   useEffect(() => {
@@ -163,6 +175,11 @@ export default function SettingsPage() {
           <SecondaryButton onClick={() => void recover("export")}>Export recovery</SecondaryButton>
         </div>
         {recoveryStatus && <p role="status" className="text-[12px] text-muted">{recoveryStatus}</p>}
+      </Card>}
+
+      {account && <Card className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[12px]">{account.email}</p>
+        <SecondaryButton disabled={saveStatus !== "saved"} onClick={() => void signOut()}>Sign out</SecondaryButton>
       </Card>}
 
       <Card className="space-y-2">

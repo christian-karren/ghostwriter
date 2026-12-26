@@ -7,6 +7,7 @@ import { listen } from "@tauri-apps/api/event";
 
 import { DataProvider } from "../_lib/DataProvider";
 import { checkDraftingReadiness, type DraftingReadiness } from "../_lib/openai";
+import { AccountGate } from "./AccountGate";
 import { Atmosphere } from "./Atmosphere";
 import { MobileNavProvider } from "./MobileNav";
 import { Nav } from "./Nav";
@@ -82,26 +83,30 @@ export function VoiceShell({ children }: { children: ReactNode }) {
   );
 
   return (
-    <DataProvider>
-      <Atmosphere />
-      {isOnboarding ? (
-        <div className="flex min-h-dvh flex-col">
-          {warning}
-          {children}
-        </div>
-      ) : (
-        <StudioProvider exitStatus={exitStatus}>
-          <MobileNavProvider>
-            <Nav />
-            <Suspense fallback={null}><StudioSidebar /></Suspense>
-            <main className={pathname?.startsWith("/voice/generate") ? "studio-main" : pathname?.startsWith("/voice/profiles") ? "studio-profiles-main" : "studio-secondary-main"}>
+    <>
+      <AccountGate>
+        <DataProvider>
+          <Atmosphere />
+          {isOnboarding ? (
+            <div className="flex min-h-dvh flex-col">
               {warning}
               {children}
-            </main>
-            <MemoryDrawer />
-          </MobileNavProvider>
-        </StudioProvider>
-      )}
+            </div>
+          ) : (
+            <StudioProvider exitStatus={exitStatus}>
+              <MobileNavProvider>
+                <Nav />
+                <Suspense fallback={null}><StudioSidebar /></Suspense>
+                <main className={pathname?.startsWith("/voice/generate") ? "studio-main" : pathname?.startsWith("/voice/profiles") ? "studio-profiles-main" : "studio-secondary-main"}>
+                  {warning}
+                  {children}
+                </main>
+                <MemoryDrawer />
+              </MobileNavProvider>
+            </StudioProvider>
+          )}
+        </DataProvider>
+      </AccountGate>
       {exitError === "clean" && <p role="alert">Could not quit. Your writing is still open.</p>}
       <dialog ref={exitDialog} aria-labelledby="unsaved-exit-title" aria-describedby="unsaved-exit-description"
         className="m-auto w-[min(28rem,calc(100%-2rem))] rounded-2xl bg-white p-6 text-neutral-900 shadow-xl backdrop:bg-black/40">
@@ -115,6 +120,6 @@ export function VoiceShell({ children }: { children: ReactNode }) {
             onClick={confirmExit}>Quit without saving</button>
         </div>
       </dialog>
-    </DataProvider>
+    </>
   );
 }

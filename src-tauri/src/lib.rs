@@ -1,4 +1,5 @@
 mod atomic;
+mod auth;
 mod backup;
 mod budget;
 mod corrections;
@@ -20,6 +21,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use tauri::{AppHandle, Emitter, Manager, RunEvent, State, WindowEvent};
 use tauri_plugin_opener::OpenerExt;
 
+use crate::auth::{Account, Auth};
 use crate::error::{AppError, AppResult};
 use crate::paths::DataRoot;
 
@@ -29,19 +31,59 @@ async fn root(app: &AppHandle) -> AppResult<DataRoot> {
     Ok(r)
 }
 
-#[tauri::command]
-async fn has_openai_key() -> AppResult<bool> {
-    Ok(secrets::openai_key()?.is_some())
+#[derive(serde::Serialize)]
+struct AuthStatus {
+    configured: bool,
+    account: Option<Account>,
 }
 
 #[tauri::command]
-async fn save_openai_key(key: String) -> AppResult<()> {
-    secrets::save_openai_key(&key)
+async fn auth_status(app: AppHandle, auth: State<'_, Auth>) -> AppResult<AuthStatus> {
+    let account = auth.account();
+    if account.is_some() {
+        root(&app).await?;
+    }
+    Ok(AuthStatus {
+        configured: auth.configured(),
+        account,
+    })
 }
 
 #[tauri::command]
-async fn remove_openai_key() -> AppResult<()> {
-    secrets::remove_openai_key()
+async fn sign_in(app: AppHandle, auth: State<'_, Auth>) -> AppResult<()> {
+    auth.sign_in(|url| {
+        app.opener()
+            .open_url(url, None::<&str>)
+            .map_err(|_| AppError::Auth("Could not open your browser.".into()))
+    })
+    .await?;
+    root(&app).await?;
+    Ok(())
+}
+
+#[tauri::command]
+fn cancel_sign_in(auth: State<'_, Auth>) {
+    auth.cancel_sign_in();
+}
+
+#[tauri::command]
+async fn sign_out(auth: State<'_, Auth>) -> AppResult<()> {
+    auth.sign_out().await
+}
+
+#[tauri::command]
+async fn has_openai_key(auth: State<'_, Auth>) -> AppResult<bool> {
+    Ok(secrets::openai_key(&auth.require_account()?.id)?.is_some())
+}
+
+#[tauri::command]
+async fn save_openai_key(auth: State<'_, Auth>, key: String) -> AppResult<()> {
+    secrets::save_openai_key(&auth.require_account()?.id, &key)
+}
+
+#[tauri::command]
+async fn remove_openai_key(auth: State<'_, Auth>) -> AppResult<()> {
+    secrets::remove_openai_key(&auth.require_account()?.id)
 }
 
 #[tauri::command]
@@ -64,28 +106,36 @@ async fn generate_text(
     device_id: Option<String>,
     requests: State<'_, proxy::GenerationRequests>,
     request_id: Option<String>,
+    auth: State<'_, Auth>,
 ) -> AppResult<openai::GenerateResult> {
-    requests.run(request_id.as_deref(), async {
-        let key = drafting_key()?;
-        proxy::dispatch_generate(
-            key,
-            |api_key, validated| async move {
-                let ledger = root(&app).await?.0.join("openai-usage.json");
-                openai::generate(&client, &ledger, &api_key, validated).await
-            },
-            &proxy_client,
-            proxy::configured_base_url(),
-            operation.as_deref(),
-            device_id.as_deref(),
-            input,
-        )
+    requests
+        .run(request_id.as_deref(), async {
+            let key = drafting_key(&auth.require_account()?)?;
+            let id_token = match key {
+                Some(_) => None,
+                None => Some(auth.id_token().await?),
+            };
+            proxy::dispatch_generate(
+                key,
+                |api_key, validated| async move {
+                    let ledger = DataRoot::app_wide(&app)?.0.join("openai-usage.json");
+                    openai::generate(&client, &ledger, &api_key, validated).await
+                },
+                &proxy_client,
+                proxy::configured_base_url(),
+                operation.as_deref(),
+                device_id.as_deref(),
+                id_token.as_deref(),
+                input,
+            )
+            .await
+        })
         .await
-    }).await
 }
 
-fn drafting_key() -> AppResult<Option<String>> {
+fn drafting_key(account: &Account) -> AppResult<Option<String>> {
     if cfg!(target_os = "macos") {
-        secrets::openai_key()
+        secrets::openai_key(&account.id)
     } else {
         Ok(None)
     }
@@ -95,9 +145,21 @@ fn drafting_key() -> AppResult<Option<String>> {
 async fn check_drafting_readiness(
     proxy_client: State<'_, proxy::ProxyClient>,
     device_id: Option<String>,
+    auth: State<'_, Auth>,
 ) -> AppResult<proxy::DraftingReadiness> {
-    let has_key = drafting_key()?.is_some();
-    Ok(proxy::check_readiness(has_key, &proxy_client, proxy::configured_base_url(), device_id.as_deref()).await)
+    let has_key = drafting_key(&auth.require_account()?)?.is_some();
+    let id_token = match has_key {
+        true => None,
+        false => Some(auth.id_token().await?),
+    };
+    Ok(proxy::check_readiness(
+        has_key,
+        &proxy_client,
+        proxy::configured_base_url(),
+        device_id.as_deref(),
+        id_token.as_deref(),
+    )
+    .await)
 }
 
 #[tauri::command]
@@ -113,13 +175,20 @@ async fn read_sample(app: AppHandle, id: String) -> AppResult<samples::SamplePay
 }
 
 #[tauri::command]
-async fn add_sample(app: AppHandle, input: samples::AddSampleInput) -> AppResult<samples::SampleMeta> {
+async fn add_sample(
+    app: AppHandle,
+    input: samples::AddSampleInput,
+) -> AppResult<samples::SampleMeta> {
     let r = root(&app).await?;
     samples::add(&r, input).await
 }
 
 #[tauri::command]
-async fn update_sample(app: AppHandle, id: String, input: samples::UpdateSampleInput) -> AppResult<samples::SampleMeta> {
+async fn update_sample(
+    app: AppHandle,
+    id: String,
+    input: samples::UpdateSampleInput,
+) -> AppResult<samples::SampleMeta> {
     let r = root(&app).await?;
     samples::update(&r, &id, input).await
 }
@@ -161,7 +230,10 @@ async fn list_corrections(app: AppHandle) -> AppResult<Vec<corrections::Correcti
 }
 
 #[tauri::command]
-async fn append_correction(app: AppHandle, correction: corrections::Correction) -> AppResult<corrections::Correction> {
+async fn append_correction(
+    app: AppHandle,
+    correction: corrections::Correction,
+) -> AppResult<corrections::Correction> {
     let r = root(&app).await?;
     corrections::append(&r, correction).await
 }
@@ -179,7 +251,10 @@ async fn read_settings(app: AppHandle) -> AppResult<settings::Settings> {
 }
 
 #[tauri::command]
-async fn write_settings(app: AppHandle, settings: settings::Settings) -> AppResult<settings::Settings> {
+async fn write_settings(
+    app: AppHandle,
+    settings: settings::Settings,
+) -> AppResult<settings::Settings> {
     let r = root(&app).await?;
     settings::write(&r, settings).await
 }
@@ -270,14 +345,18 @@ pub fn run() {
 
     builder
         .manage(openai::client().expect("failed to initialize OpenAI HTTP client"))
-        .manage(proxy::ProxyClient::new().expect("failed to initialize Ghostwriter proxy HTTP client"))
+        .manage(
+            proxy::ProxyClient::new().expect("failed to initialize Ghostwriter proxy HTTP client"),
+        )
         .manage(proxy::GenerationRequests::default())
         .manage(ExitGuard::default())
+        .manage(Auth::new().expect("failed to initialize Google sign-in HTTP client"))
         .on_window_event(|window, event| {
             if let WindowEvent::CloseRequested { api, .. } = event {
-                if let Some(webview) = window.get_webview_window("main").filter(|_| {
-                    window.state::<ExitGuard>().needs_confirmation()
-                }) {
+                if let Some(webview) = window
+                    .get_webview_window("main")
+                    .filter(|_| window.state::<ExitGuard>().needs_confirmation())
+                {
                     api.prevent_close();
                     request_exit_confirmation(&webview);
                 }
@@ -297,7 +376,7 @@ pub fn run() {
             let handle = app.handle().clone();
             tauri::async_runtime::spawn(async move {
                 let _ = secrets::delete_legacy_key();
-                if let Ok(r) = DataRoot::resolve(&handle) {
+                if let Ok(r) = DataRoot::app_wide(&handle) {
                     if let Err(e) = r.ensure_all().await {
                         log::error!("failed to ensure data dir: {e}");
                     } else {
@@ -309,6 +388,10 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            auth_status,
+            sign_in,
+            cancel_sign_in,
+            sign_out,
             has_openai_key,
             save_openai_key,
             remove_openai_key,
@@ -345,9 +428,10 @@ pub fn run() {
         .expect("error while building tauri application")
         .run(|app, event| {
             if let RunEvent::ExitRequested { api, .. } = event {
-                if let Some(webview) = app.get_webview_window("main").filter(|_| {
-                    app.state::<ExitGuard>().needs_confirmation()
-                }) {
+                if let Some(webview) = app
+                    .get_webview_window("main")
+                    .filter(|_| app.state::<ExitGuard>().needs_confirmation())
+                {
                     api.prevent_exit();
                     request_exit_confirmation(&webview);
                 }

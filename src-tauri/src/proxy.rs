@@ -33,7 +33,10 @@ impl Drop for ActiveRequest<'_> {
 impl GenerationRequests {
     pub fn register(&self) -> String {
         let id = uuid::Uuid::now_v7().to_string();
-        self.0.lock().unwrap().insert(id.clone(), (watch::channel(()).0, false));
+        self.0
+            .lock()
+            .unwrap()
+            .insert(id.clone(), (watch::channel(()).0, false));
         id
     }
 
@@ -241,6 +244,13 @@ fn with_device(
     request
 }
 
+fn with_token(request: reqwest::RequestBuilder, id_token: Option<&str>) -> reqwest::RequestBuilder {
+    match id_token {
+        Some(token) => request.bearer_auth(token),
+        None => request,
+    }
+}
+
 async fn read_bounded_body(mut response: reqwest::Response) -> AppResult<Vec<u8>> {
     if response
         .content_length()
@@ -269,10 +279,14 @@ pub async fn generate(
     base_url: &str,
     operation: Option<&str>,
     device_id: Option<&str>,
+    id_token: Option<&str>,
     input: &GenerateInput,
 ) -> AppResult<GenerateResult> {
     let url = build_endpoint_url(base_url, operation)?;
-    let request = with_device(client.0.post(url).json(input), device_id);
+    let request = with_token(
+        with_device(client.0.post(url).json(input), device_id),
+        id_token,
+    );
 
     let response = request.send().await.map_err(|_| {
         AppError::Proxy("Could not reach the Ghostwriter proxy. Check that it is running.".into())
@@ -311,6 +325,7 @@ pub async fn check_readiness(
     client: &ProxyClient,
     base_url: &str,
     device_id: Option<&str>,
+    id_token: Option<&str>,
 ) -> DraftingReadiness {
     use DraftingSource::{HostedService, PersonalKey};
     use ReadinessStatus::{QuotaExhausted, TemporaryOutage, Unconfigured};
@@ -343,7 +358,10 @@ pub async fn check_readiness(
                 .into(),
         )
     };
-    let request = with_device(client.0.get(url).timeout(Duration::from_secs(5)), device_id);
+    let request = with_token(
+        with_device(client.0.get(url).timeout(Duration::from_secs(5)), device_id),
+        id_token,
+    );
     let Ok(response) = request.send().await else {
         return unreachable();
     };
@@ -355,7 +373,13 @@ pub async fn check_readiness(
     let body_status = body.status.as_deref();
     let code = body.code.as_deref();
     let quota_code = matches!(code, Some("quota_exhausted" | "service_quota_exhausted"));
-    let (readiness_status, fallback_code, fallback_message) = if status.as_u16() == 429
+    let (readiness_status, fallback_code, fallback_message) = if status.as_u16() == 401 {
+        (
+            Unconfigured,
+            "auth_error",
+            "Sign in with Google to use drafting.",
+        )
+    } else if status.as_u16() == 429
         || quota_code
         || (status.is_success() && body_status == Some("quota_exhausted"))
     {
@@ -405,6 +429,7 @@ pub async fn dispatch_generate<F, Fut>(
     base_url: &str,
     operation: Option<&str>,
     device_id: Option<&str>,
+    id_token: Option<&str>,
     input: GenerateInput,
 ) -> AppResult<GenerateResult>
 where
@@ -415,7 +440,15 @@ where
     if let Some(api_key) = key {
         return direct(api_key, input).await;
     }
-    generate(proxy_client, base_url, operation, device_id, &input).await
+    generate(
+        proxy_client,
+        base_url,
+        operation,
+        device_id,
+        id_token,
+        &input,
+    )
+    .await
 }
 
 #[cfg(test)]
@@ -557,9 +590,11 @@ mod tests {
         let requests = GenerationRequests::default();
         let id = requests.register();
         requests.cancel(&id);
-        let result: AppResult<()> = requests.run(Some(&id), async {
-            unreachable!("cancelled generation should never start")
-        }).await;
+        let result: AppResult<()> = requests
+            .run(Some(&id), async {
+                unreachable!("cancelled generation should never start")
+            })
+            .await;
         assert!(matches!(result, Err(AppError::GenerationCancelled)));
         assert!(requests.0.lock().unwrap().is_empty());
     }
@@ -569,41 +604,91 @@ mod tests {
         let requests = std::sync::Arc::new(GenerationRequests::default());
         let id = requests.register();
         let (closed_tx, closed_rx) = mpsc::channel();
-        let (base, arrived, server) = spawn_response_server("200 OK", String::new(), move |stream| {
-            stream.set_read_timeout(Some(Duration::from_secs(3))).unwrap();
-            let result = stream.read(&mut [0; 1]);
-            closed_tx.send(matches!(result, Ok(0)) ||
+        let (base, arrived, server) = spawn_response_server(
+            "200 OK",
+            String::new(),
+            move |stream| {
+                stream
+                    .set_read_timeout(Some(Duration::from_secs(3)))
+                    .unwrap();
+                let result = stream.read(&mut [0; 1]);
+                closed_tx.send(matches!(result, Ok(0)) ||
                 matches!(result, Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset)).unwrap();
-            false
-        });
+                false
+            },
+        );
         let handle = tokio::spawn({
             let requests = requests.clone();
             let id = id.clone();
             async move {
                 let client = ProxyClient::new().unwrap();
-                requests.run(Some(&id), dispatch_generate(None, |_, _| async {
-                    unreachable!("synthetic request should use the loopback proxy")
-                }, &client, &base, Some("draft"), None, sample_input())).await
+                requests
+                    .run(
+                        Some(&id),
+                        dispatch_generate(
+                            None,
+                            |_, _| async {
+                                unreachable!("synthetic request should use the loopback proxy")
+                            },
+                            &client,
+                            &base,
+                            Some("draft"),
+                            None,
+                            None,
+                            sample_input(),
+                        ),
+                    )
+                    .await
             }
         });
-        let arrived = tokio::task::spawn_blocking(move || arrived.recv_timeout(Duration::from_secs(3)))
-            .await.unwrap().unwrap();
-        assert_eq!((arrived.method.as_str(), arrived.path.as_str()), ("POST", "/draft"));
+        let arrived =
+            tokio::task::spawn_blocking(move || arrived.recv_timeout(Duration::from_secs(3)))
+                .await
+                .unwrap()
+                .unwrap();
+        assert_eq!(
+            (arrived.method.as_str(), arrived.path.as_str()),
+            ("POST", "/draft")
+        );
         requests.cancel(&id);
-        let result = tokio::time::timeout(Duration::from_secs(2), handle).await.unwrap().unwrap();
+        let result = tokio::time::timeout(Duration::from_secs(2), handle)
+            .await
+            .unwrap()
+            .unwrap();
         assert!(matches!(result, Err(AppError::GenerationCancelled)));
-        assert!(tokio::task::spawn_blocking(move || closed_rx.recv_timeout(Duration::from_secs(3)))
-            .await.unwrap().unwrap());
+        assert!(
+            tokio::task::spawn_blocking(move || closed_rx.recv_timeout(Duration::from_secs(3)))
+                .await
+                .unwrap()
+                .unwrap()
+        );
         server.join().unwrap();
         assert!(requests.0.lock().unwrap().is_empty());
 
-        let (base, _arrived, server) = spawn_single_response_server("200 OK",
-            json!({"text":"next draft","finishReason":"stop","model":"test"}).to_string());
+        let (base, _arrived, server) = spawn_single_response_server(
+            "200 OK",
+            json!({"text":"next draft","finishReason":"stop","model":"test"}).to_string(),
+        );
         let client = ProxyClient::new().unwrap();
         let next_id = requests.register();
-        let result = requests.run(Some(&next_id), dispatch_generate(None, |_, _| async {
-            unreachable!("synthetic request should use the loopback proxy")
-        }, &client, &base, Some("draft"), None, sample_input())).await.unwrap();
+        let result = requests
+            .run(
+                Some(&next_id),
+                dispatch_generate(
+                    None,
+                    |_, _| async {
+                        unreachable!("synthetic request should use the loopback proxy")
+                    },
+                    &client,
+                    &base,
+                    Some("draft"),
+                    None,
+                    None,
+                    sample_input(),
+                ),
+            )
+            .await
+            .unwrap();
         assert_eq!(result.text, "next draft");
         server.join().unwrap();
         assert!(requests.0.lock().unwrap().is_empty());
@@ -635,7 +720,7 @@ mod tests {
     #[tokio::test]
     async fn readiness_short_circuits_for_personal_key_and_invalid_configuration() {
         let client = ProxyClient::new().unwrap();
-        let personal = check_readiness(true, &client, "not a URL", None).await;
+        let personal = check_readiness(true, &client, "not a URL", None, None).await;
         assert_eq!(
             serde_json::to_value(personal).unwrap(),
             json!({
@@ -654,7 +739,7 @@ mod tests {
                 "Invalid Ghostwriter proxy URL.",
             ),
         ] {
-            let readiness = check_readiness(false, &client, base, None).await;
+            let readiness = check_readiness(false, &client, base, None, None).await;
             assert_eq!(readiness.status, ReadinessStatus::Unconfigured);
             assert_eq!(readiness.source, DraftingSource::None);
             assert!(!readiness.retryable);
@@ -705,7 +790,7 @@ mod tests {
         ] {
             let (base, rx, handle) = spawn_single_response_server(http, body.to_string());
             let device = "11111111-2222-3333-4444-555555555555";
-            let readiness = check_readiness(false, &client, &base, Some(device)).await;
+            let readiness = check_readiness(false, &client, &base, Some(device), None).await;
             handle.join().unwrap();
             let captured = rx.recv().unwrap();
             assert_eq!(captured.method, "GET");
@@ -731,7 +816,8 @@ mod tests {
         let addr = listener.local_addr().unwrap();
         drop(listener);
         let client = ProxyClient::new().unwrap();
-        let readiness = check_readiness(false, &client, &format!("http://{addr}"), None).await;
+        let readiness =
+            check_readiness(false, &client, &format!("http://{addr}"), None, None).await;
         assert_eq!(readiness.status, ReadinessStatus::TemporaryOutage);
         assert_eq!(readiness.source, DraftingSource::HostedService);
         assert!(readiness.retryable);
@@ -806,6 +892,7 @@ mod tests {
             &base_url,
             Some("rewrite"),
             Some("11111111-2222-3333-4444-555555555555"),
+            Some("google-id-token"),
             &input,
         )
         .await
@@ -817,6 +904,10 @@ mod tests {
         assert!(captured.headers.iter().any(|(k, v)| {
             k == "x-ghostwriter-device" && v == "11111111-2222-3333-4444-555555555555"
         }));
+        assert!(captured
+            .headers
+            .iter()
+            .any(|(k, v)| k == "authorization" && v == "Bearer google-id-token"));
         let payload: Value = serde_json::from_str(&captured.body).unwrap();
         assert_eq!(payload["systemPrompt"], "Write concisely.");
         assert_eq!(payload["messages"][0]["content"], "Say hello.");
@@ -838,7 +929,7 @@ mod tests {
             "429 Too Many Requests",
             json!({ "error": "Daily drafting limit reached. Try again tomorrow." }).to_string(),
         );
-        let err = generate(&client, &base_url, Some("draft"), None, &input)
+        let err = generate(&client, &base_url, Some("draft"), None, None, &input)
             .await
             .unwrap_err();
         handle.join().unwrap();
@@ -849,7 +940,7 @@ mod tests {
 
         let (base_url, _rx, handle) =
             spawn_single_response_server("502 Bad Gateway", "upstream error".into());
-        let err = generate(&client, &base_url, None, None, &input)
+        let err = generate(&client, &base_url, None, None, None, &input)
             .await
             .unwrap_err();
         handle.join().unwrap();
@@ -874,6 +965,7 @@ mod tests {
             |_key, _input| async { panic!("direct path must not run without a Keychain key") },
             &client,
             &base_url,
+            None,
             None,
             None,
             sample_input(),
@@ -902,6 +994,7 @@ mod tests {
             &client,
             "http://127.0.0.1:1",
             Some("draft"),
+            None,
             None,
             sample_input(),
         )

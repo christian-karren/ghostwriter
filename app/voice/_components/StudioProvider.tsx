@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { accountStorage } from "../_lib/accountStorage.mjs";
 import { saveConfirmedPreference } from "../_lib/corrections";
 import { useData } from "../_lib/DataProvider";
 import { createOrResumeDraft, dismissLearningJob, exportDraftMarkdown, exportRecoveryJson, finishDraft, proposeEditForDraft,
@@ -189,7 +190,7 @@ export function StudioProvider({ children, exitStatus }: { children: ReactNode; 
       await navigator.clipboard.writeText(exportDraftMarkdown(draft));
     },
     exportRecovery: () => {
-      const raw = stateRef.current ? exportRecoveryJson(stateRef.current) : localStorage.getItem(STUDIO_KEY);
+      const raw = stateRef.current ? exportRecoveryJson(stateRef.current) : accountStorage.getItem(STUDIO_KEY);
       if (!raw) throw new Error("No recovery copy could be read. Your saved files have not been changed.");
       downloadJson(raw, "ghostwriter-recovery.json");
     },

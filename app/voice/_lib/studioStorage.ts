@@ -1,4 +1,5 @@
 import { invoke, isTauri } from "@tauri-apps/api/core";
+import { accountStorage } from "./accountStorage.mjs";
 import { emptyStudio, exportRecoveryJson, normalizeStudioTitles, parseStudio, STUDIO_KEY, verifyStudioCopy, type StudioState } from "./studioState.ts";
 
 type StudioSnapshot = { state: StudioState | null; revision: number; recoveredFromLastGood: boolean };
@@ -108,7 +109,7 @@ export function createStudioStorage({ native, local, withLock = browserLock }: {
 
 export const studioStorage = () => createStudioStorage({
   native: isTauri() ? invoke : undefined,
-  local: () => localStorage,
+  local: () => accountStorage,
 });
 
 export async function saveStudioSnapshot(storage: Pick<ReturnType<typeof createStudioStorage>, "write">, state: StudioState, revision: number) {

@@ -13,6 +13,7 @@ import { profileDraftFormat, profileHref, profileIds, profileName, readinessSumm
 import { FORMATS, isProfileStale, sampleFormat } from "../_lib/scopedVoice.mjs";
 import { deleteCorrection, deleteSample, hydrateSamples, loadProfile, loadSamples, readSample, saveProfile, updateSample } from "../_lib/storage";
 import { newDraft } from "../_lib/studioState";
+import { voiceTraits } from "../_lib/voiceTraits.mjs";
 import type { Sample, SampleMeta, WritingFormat } from "../_lib/types";
 import "./profiles.css";
 
@@ -236,7 +237,7 @@ function Evidence({ voiceId, sources, selectDocument }: { voiceId: string; sourc
       <h2>{label[format]} evidence</h2>
       {examples.length ? <>
         <p className="profiles-meta">{readinessSummary(examples)} · {examples.reduce((total, source) => total + source.wordCount, 0).toLocaleString()} words</p>
-        {formatAnalysis && <p className="profiles-prose">{formatAnalysis}</p>}
+        {formatAnalysis && <ul className="profiles-traits">{voiceTraits(formatAnalysis).map((trait) => <li key={trait}>{trait}</li>)}</ul>}
         <ul className="profiles-evidence-sources">{examples.map((source) => <li key={source.id}>
           <button onClick={() => selectDocument(source.id)}>{source.name} <span aria-hidden="true">↗</span></button>
         </li>)}</ul>

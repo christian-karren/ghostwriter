@@ -1,13 +1,14 @@
 import { createOpenAI, DEFAULT_RATES, OpenAIHttpError } from "../openai.mjs";
 import { EMAIL_FORMAT_TOKENS } from "../../shared/email-format.mjs";
 import { MAX_BODY_BYTES } from "../../shared/request-limits.mjs";
+import { createGoogleVerifier } from "./google-auth.mjs";
 
 const ROUTES = new Set(["/draft", "/profile", "/rewrite"]);
 const UNCONFIGURED = { code: "unconfigured", retryable: false, error: "Drafting service is not configured." };
 const OUTAGE = { code: "temporary_outage", retryable: true, error: "Ghostwriter could not complete this request. Please try again." };
 const SPEND_EXHAUSTED = { code: "service_quota_exhausted", error: "The service's OpenAI spend limit has been reached." };
 const DAILY_EXHAUSTED = { code: "quota_exhausted", error: "Your daily Ghostwriter limit has been reached. Try again tomorrow (UTC)." };
-const UUID = /^[\da-f]{8}(?:-[\da-f]{4}){3}-[\da-f]{12}$/i;
+const SIGN_IN = { code: "auth_error", retryable: false, error: "Sign in with Google to use drafting." };
 const encoder = new TextEncoder();
 const json = (status, body) => Response.json(body, { status, headers: { "Cache-Control": "no-store" } });
 const invalid = (status, error) => json(status, { code: "invalid_request", retryable: false, error });
@@ -78,6 +79,7 @@ export class QuotaLedger {
     this.storage = state.storage;
     this.env = env;
     this.fetchImpl = fetchImpl;
+    this.verify = createGoogleVerifier(fetchImpl);
   }
 
   async check(identities, now = Date.now()) {
@@ -154,14 +156,23 @@ export class QuotaLedger {
     if (!health && !ROUTES.has(path)) return invalid(404, "Route not found.");
     const method = health ? "GET" : "POST";
     if (request.method !== method) return invalid(405, `Use ${method}.`);
+    const unconfigured = () => health ? unconfiguredHealth() : json(503, UNCONFIGURED);
+    const clientId = this.env.GOOGLE_CLIENT_ID?.trim();
+    if (!clientId) return unconfigured();
+    let account;
+    try {
+      account = await this.verify(request.headers.get("Authorization"), clientId);
+    } catch {
+      return json(502, health ? { ok: false, status: "temporary_outage", ...OUTAGE } : OUTAGE);
+    }
+    if (!account) return json(401, health ? { ok: false, ...SIGN_IN } : SIGN_IN);
     const parsed = health ? null : await readInput(request);
     if (parsed && !parsed.input) return invalid(parsed.status, "Invalid or oversized generation request.");
-    if (!this.env.OPENAI_API_KEY?.trim()) return health ? unconfiguredHealth() : json(503, UNCONFIGURED);
+    if (!this.env.OPENAI_API_KEY?.trim()) return unconfigured();
     let ticket;
     try {
       const identities = [`ip:${await hash(request.headers.get("CF-Connecting-IP") || "unknown")}`];
-      const device = request.headers.get("X-Ghostwriter-Device");
-      if (device && UUID.test(device)) identities.push(`device:${await hash(device.toLowerCase())}`);
+      identities.push(`user:${await hash(account)}`);
       if (health) {
         const check = await this.check(identities);
         return check.ok ? json(200, { ok: true, status: "ready" }) :
@@ -194,7 +205,7 @@ export default {
     let response;
     try {
       if (request.method === "OPTIONS") response = new Response(null, { status: 204 });
-      else if (health && request.method === "GET" && !env.OPENAI_API_KEY?.trim()) response = unconfiguredHealth();
+      else if (health && request.method === "GET" && (!env.OPENAI_API_KEY?.trim() || !env.GOOGLE_CLIENT_ID?.trim())) response = unconfiguredHealth();
       else response = await env.LEDGER.get(env.LEDGER.idFromName("global")).fetch(request);
     } catch {
       response = json(502, health ? { ok: false, status: "temporary_outage", ...OUTAGE } : OUTAGE);
@@ -202,7 +213,7 @@ export default {
     const headers = new Headers(response.headers);
     if (origin) { headers.set("Access-Control-Allow-Origin", origin); headers.set("Vary", "Origin"); }
     headers.set("Access-Control-Allow-Methods", "GET, POST");
-    headers.set("Access-Control-Allow-Headers", "Content-Type, X-Ghostwriter-Device");
+    headers.set("Access-Control-Allow-Headers", "Authorization, Content-Type, X-Ghostwriter-Device");
     return new Response(response.body, { status: response.status, headers });
   },
 };
