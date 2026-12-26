@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { preferenceScopes } from "../_lib/corrections";
 import { useData } from "../_lib/DataProvider";
+import { voiceTraits } from "../_lib/voiceTraits.mjs";
 import { saveCorrectionsDigest, deleteCorrection, loadCorrections } from "../_lib/storage";
 import { useStudio } from "./StudioProvider";
 
@@ -67,7 +68,7 @@ export function MemoryDrawer() {
         <p>{samples.length} {samples.length === 1 ? "sample" : "samples"} · {samples.reduce((n, s) => n + s.wordCount, 0).toLocaleString()} words</p>
         <div className="studio-sample-chips">{samples.slice(0, 6).map((s) => <span key={s.id}>{s.name}</span>)}</div>
       </section>
-      {profile?.profile && <section><h3>Your voice profile</h3><p className="studio-memory-prose">{profile.profile}</p></section>}
+      {profile?.profile && <section><h3>Your voice profile</h3><p className="studio-memory-prose">{profile.userEdited ? profile.profile : voiceTraits(profile.profile).join("\n")}</p></section>}
       <section><div className="studio-section-heading"><h3>Proposed preferences</h3>
         {active?.voiceId === "self" && <button disabled={busy || !!learningId} onClick={() => {
           setError(""); setFeedback(""); proposeEdit(active.id);

@@ -1,7 +1,6 @@
 import { hasDraftPlaceholder } from "./emailIdentity.mjs";
 
 const INVALID = "Ghostwriter could not finish this email. Your current draft is unchanged; try again.";
-const UNSUPPORTED = "Draft included an identity not supported by your request or voice samples. Your current draft is unchanged.";
 const PARTS = ["salutation", "recipient", "closing", "sender"];
 const PUNCTUATION = ["", ",", "!", ":", ".", "—", "–", "-"];
 const canonical = (/** @type {string} */ text) => text.normalize("NFC").replace(/[‘’]/g, "'").replace(/\s+/g, " ").trim();
@@ -68,20 +67,25 @@ export function renderStructuredEmail(raw, identity, instruction, recipientConte
     const part = email[key];
     if (!part || typeof part !== "object" || Array.isArray(part) || Object.keys(part).sort().join() !== "quote,source,text" ||
       typeof part.text !== "string" || typeof part.quote !== "string" || /[\r\n]/.test(part.text)) throw new Error(INVALID);
-    if (hasDraftPlaceholder(part.text, false)) throw new Error("Draft contained placeholders. Your current draft is unchanged; try again with more detail.");
-    if (part.source === "none" && part.text === "" && part.quote === "") continue;
-    if (key === "salutation" && part.source === "default" && part.text === "Hi" && part.quote === "" && !identity.greeting) continue;
-    if (!value(part.text) || value(part.text) !== value(part.quote) ||
-      !(part.source === "request" ? containsQuote(instruction, part.quote) :
-        part.source === "context" ? key === "recipient" && containsQuote(recipientContext, part.quote) :
-        part.source === "profile" && key !== "recipient" && value(part.quote) === value(defaults[/** @type {keyof typeof defaults} */ (key)] ?? ""))) throw new Error(UNSUPPORTED);
   }
-  const { salutation, recipient, closing, sender } = email;
-  if ((!salutation.text && !recipient.text && email.greetingPunctuation) ||
-    (salutation.source === "profile" && !recipient.text && !identity.greeting?.bare) ||
-    (salutation.source === "default" && !recipient.text)) throw new Error(UNSUPPORTED);
-  const greeting = salutation.text || recipient.text ? [salutation.text, recipient.text].filter(Boolean).join(" ") + email.greetingPunctuation : "";
-  const signature = [closing.text, sender.text].filter(Boolean).join("\n");
+  // Unsupported identity is left out of the draft; it never costs the writer the body.
+  const [salutation, recipient, closing, sender] = PARTS.map((key) => {
+    const part = email[key];
+    const text = value(part.text);
+    if (!text || hasDraftPlaceholder(part.text, false)) return "";
+    if (key === "salutation" && part.source === "default" && part.text === "Hi" && !identity.greeting) return part.text;
+    if (key !== "recipient" && text === value(defaults[key])) return part.text;
+    const quote = value(part.quote);
+    // The quote may carry its cue ("sign as Nell") but never a longer name.
+    const literal = quote === text || (quote.endsWith(text) && /(?:\b(?:as|to|with|from|use)|:) $/u.test(quote.slice(0, -text.length)));
+    const found = literal && (containsQuote(instruction, part.quote) || (key === "recipient" && containsQuote(recipientContext, part.quote)));
+    return found ? part.text : "";
+  });
+  const opener = salutation || (recipient && value(email.salutation.text) ? identity.greeting?.word ?? "Hi" : "");
+  const bare = !recipient && ((email.salutation.source === "profile" && !identity.greeting?.bare) || email.salutation.source === "default");
+  const words = [bare ? "" : opener, recipient].filter(Boolean).join(" ");
+  const greeting = words ? words + email.greetingPunctuation : "";
+  const signature = [closing, sender].filter(Boolean).join("\n");
   const text = [greeting, email.body.trim(), signature].filter(Boolean).join("\n\n");
   if (!text) throw new Error(INVALID);
   return text;

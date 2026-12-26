@@ -26,6 +26,9 @@ pub enum AppError {
     #[error("{0}")]
     Proxy(String),
 
+    #[error("{0}")]
+    Auth(String),
+
     #[error("generation_cancelled")]
     GenerationCancelled,
 

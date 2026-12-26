@@ -87,6 +87,7 @@
 .profiles-evidence .profiles-button { justify-self: start; }
 .profiles-prose { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; margin-top: 6px; }
 .profiles-evidence-sources { display: grid; gap: 4px; }
+.profiles-traits { display: grid; gap: 4px; padding-left: 18px; list-style: disc; }
 .profiles-evidence-sources button { text-align: left; font-size: 13px; }
 .profiles-preference details { margin-top: 8px; }
 .profiles-error { color: #9b2546; overflow-wrap: anywhere; }

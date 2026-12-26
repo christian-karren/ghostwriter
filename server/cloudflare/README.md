@@ -1,6 +1,6 @@
-# Hosted drafting service — prepared, not deployed
+# Hosted drafting service
 
-This adapter runs the existing `gpt-4.1-mini` OpenAI transport on Cloudflare Workers Free. A single SQLite-backed Durable Object atomically reserves the global pool and installation/IP quotas before a paid call, then reconciles reported usage. Restarts do not reset spend. Unknown outcomes retain their reservation. No prompts, drafts, API keys, or raw IP addresses are stored in the quota ledger.
+This adapter runs the existing `gpt-4.1-mini` OpenAI transport on Cloudflare Workers Free. A single SQLite-backed Durable Object atomically reserves the global pool and account/IP quotas before a paid call, then reconciles reported usage. Restarts do not reset spend. Unknown outcomes retain their reservation. No prompts, drafts, API keys, or raw IP or Google account identifiers are stored in the quota ledger.
 
 ## Cost and limits
 
@@ -10,16 +10,26 @@ OpenAI is separately paid from the approved budget. Defaults:
 
 | Scope | Requests per UTC day | Combined tokens per UTC day |
 | --- | ---: | ---: |
-| Installation | 10 | 100,000 |
+| Google account | 10 | 100,000 |
 | IP address | 100 | 200,000 |
 
-The global pool is a **$3.50 cumulative cutoff**, not a monthly allowance. Outstanding requests reserve conservative UTF-8 byte-based input estimates plus maximum requested output, so a large request can be rejected before actual token usage reaches its daily limit. All draft/profile/rewrite calls share caps, including automatic retries. At current configured rates ($0.40/M input, $1.60/M output), the installation token ceiling is at most $0.16/day of model usage, with the global pool taking precedence. Do not change the model without updating reservation prices.
+The global pool is a **$3.50 cumulative cutoff**, not a monthly allowance. Outstanding requests reserve conservative UTF-8 byte-based input estimates plus maximum requested output, so a large request can be rejected before actual token usage reaches its daily limit. All draft/profile/rewrite calls share caps, including automatic retries. At current configured rates ($0.40/M input, $1.60/M output), the per-account token ceiling is at most $0.16/day of model usage, with the global pool taking precedence. Do not change the model without updating reservation prices.
 
-**These are anonymous installation/IP limits, not authenticated per-user quotas.** Resetting an installation ID bypasses its individual counter but not the IP ceiling or global pool. CORS is not authentication. Public production launch needs an identity decision; Chief of Staff must explicitly approve any limited preview before deployment.
+## Google sign-in
 
-## Deployment handoff
+Every request, including `/health`, needs a Google ID token (`Authorization: Bearer`) signed by Google, unexpired, with a verified email and `aud` equal to `GOOGLE_CLIENT_ID`. Without `GOOGLE_CLIENT_ID` the service returns 503. Quotas follow the hashed Google account ID. There is no email allowlist: anyone with a Google account and a copy of the app can use the service within these limits.
 
-Nothing here has been deployed. Tests use a fake transactional storage adapter and mocked OpenAI; the Cloudflare runtime still needs a dry run and live smoke check once an account is connected.
+Sign-in adds no cost. One-time setup in [Google Cloud Console](https://console.cloud.google.com/):
+
+1. Create a project.
+2. **APIs & Services → OAuth consent screen**: External; app name, support email and contact email. Request only `openid` and `email`, then publish the app.
+3. **APIs & Services → Credentials → Create credentials → OAuth client ID**: application type **Desktop app**. Copy the client ID and client secret.
+
+Set the client ID as `GOOGLE_CLIENT_ID` in `wrangler.jsonc`. Build the app with `GHOSTWRITER_GOOGLE_CLIENT_ID` and `GHOSTWRITER_GOOGLE_CLIENT_SECRET`. Google does not treat an installed app's client secret as confidential, but keep it out of git.
+
+## Deployment
+
+Tests use a fake transactional storage adapter and mocked OpenAI and Google; check the Cloudflare runtime with a dry run and a live smoke check. Deploying a version that requires sign-in stops any build without it.
 
 1. Christian creates a [Cloudflare account](https://dash.cloudflare.com/sign-up) on Workers Free. Chief of Staff connects its deployment credentials to the bot. Do not put a credential in git or the app bundle.
 2. After approval, authenticate Wrangler to that account; validate and deploy from the repo root:
@@ -35,7 +45,7 @@ Nothing here has been deployed. Tests use a fake transactional storage adapter a
    npx wrangler deploy --config server/cloudflare/wrangler.jsonc
    ```
 
-4. Use the exact HTTPS URL Wrangler returns. Build the desktop app with `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL` set in the environment of `npm run tauri:build` so both Next and Rust use it. The native client forwards `X-Ghostwriter-Device`, disallows redirects, and permits HTTP only for explicitly configured loopback development. An unconfigured release fails closed; it does not ask the user to bring a key.
-5. Test a **fresh install with no Keychain override**: one short real Draft reaches the hosted service and appears in the editable canvas. Check a quota refusal using a stub or isolated test object, not additional paid calls. A Keychain-override test alone is not this proof.
+4. Use the exact HTTPS URL Wrangler returns. Build the desktop app with `NEXT_PUBLIC_GHOSTWRITER_PROXY_URL` set in the environment of `npm run tauri:build` so both Next and Rust use it, plus the two Google variables above. The native client forwards `X-Ghostwriter-Device`, disallows redirects, and permits HTTP only for explicitly configured loopback development. An unconfigured release fails closed; it does not ask the user to bring a key.
+5. Test a **fresh install, newly signed in, with no Keychain override**: one short real Draft reaches the hosted service and appears in the editable canvas. Check a quota refusal using a stub or isolated test object, not additional paid calls. A Keychain-override test alone is not this proof.
 
 The `v1` migration creates SQLite-backed `QuotaLedger`, supported on Free. Keep that namespace and migration history: replacing it would reset the pool. To pause immediately, remove the Worker route or disable the Worker; do not delete the ledger to reset spend. Raising `GW_MAX_SPEND_USD` requires new spend approval.

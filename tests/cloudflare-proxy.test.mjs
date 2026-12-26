@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { generateKeyPairSync, sign } from "node:crypto";
 import { test } from "node:test";
 import worker, { QuotaLedger, estimate, limits } from "../server/cloudflare/worker.mjs";
 import { buildScopedProfile, scopedSystemPrompt } from "../app/voice/_lib/scopedVoice.mjs";
@@ -33,14 +34,29 @@ test("Worker forwards strict email output mode and reserves its schema overhead"
   assert.equal(s.calls.length, 1);
 });
 const response = () => Response.json({ model: "gpt-4.1-mini", choices: [{ message: { content: "A reply." }, finish_reason: "stop" }], usage: { prompt_tokens: 12, completion_tokens: 3 } });
+const clientId = "test-client.apps.googleusercontent.com";
+const { publicKey, privateKey } = generateKeyPairSync("rsa", { modulusLength: 2048 });
+const jwk = { ...publicKey.export({ format: "jwk" }), kid: "test-key", alg: "RS256", use: "sig" };
+const encode = (value) => Buffer.from(JSON.stringify(value)).toString("base64url");
+function token(claims = {}, header = {}, key = privateKey) {
+  const body = `${encode({ alg: "RS256", kid: "test-key", ...header })}.${encode({
+    iss: "https://accounts.google.com", aud: clientId, sub: "1001", email_verified: true, exp: 4_000_000_000, ...claims,
+  })}`;
+  return `${body}.${sign("RSA-SHA256", Buffer.from(body), key).toString("base64url")}`;
+}
+const bearer = `Bearer ${token()}`;
 const request = (route = "draft", data = payload, headers = {}) => new Request(`https://proxy.example/${route}`, {
-  method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.1", "X-Ghostwriter-Device": device, ...headers }, body: JSON.stringify(data),
+  method: "POST", headers: { "Content-Type": "application/json", "CF-Connecting-IP": "192.0.2.1", "X-Ghostwriter-Device": device, Authorization: bearer, ...headers }, body: JSON.stringify(data),
 });
 function setup(env = {}, upstream = async () => response()) {
   const storage = new Storage();
-  const bindings = { OPENAI_API_KEY: "private-test-key", ...env };
+  const bindings = { OPENAI_API_KEY: "private-test-key", GOOGLE_CLIENT_ID: clientId, ...env };
   const calls = [];
-  const fetchImpl = async (...args) => { calls.push(args); return upstream(...args); };
+  const fetchImpl = async (...args) => {
+    if (String(args[0]).startsWith("https://www.googleapis.com/")) return Response.json({ keys: [jwk] });
+    calls.push(args);
+    return upstream(...args);
+  };
   const ledger = new QuotaLedger({ storage }, bindings, fetchImpl);
   return { storage, bindings, calls, ledger, restart: () => new QuotaLedger({ storage }, bindings, fetchImpl) };
 }
@@ -57,7 +73,7 @@ test("Worker forwards profile history and returns clean output without retaining
   assert.doesNotMatch(JSON.stringify([...s.storage.values]), /PRIVATE_|private-test-key|192\.0\.2/);
 });
 
-test("all operations share persistent installation caps and the IP cap prevents device resets", async () => {
+test("all operations share persistent account caps that a new device ID cannot reset", async () => {
   const s = setup({ GW_DAILY_REQUESTS: "2", GW_IP_DAILY_REQUESTS: "2" });
   assert.equal((await s.ledger.fetch(request("draft"))).status, 200);
   assert.equal((await s.restart().fetch(request("profile"))).status, 200);
@@ -139,7 +155,7 @@ test("CORS permits configured app origins and rejects others before ledger acces
   assert.equal(denied.status, 403);
   const preflight = await worker.fetch(new Request("https://proxy.example/draft", { method: "OPTIONS", headers: { Origin: "tauri://localhost" } }), env);
   assert.equal(preflight.status, 204);
-  assert.match(preflight.headers.get("Access-Control-Allow-Headers"), /X-Ghostwriter-Device/);
+  assert.match(preflight.headers.get("Access-Control-Allow-Headers"), /Authorization.*X-Ghostwriter-Device/);
   assert.equal(s.calls.length, 1);
 });
 
@@ -147,7 +163,7 @@ test("Worker health is a read-only CORS route and follows IP quota and configura
   const s = setup({ GW_IP_DAILY_REQUESTS: "1" });
   const env = { ...s.bindings, LEDGER: { idFromName: (name) => name, get: () => s.ledger } };
   const health = (method = "GET") => new Request("https://proxy.example/health", {
-    method, headers: { Origin: "tauri://localhost", "CF-Connecting-IP": "192.0.2.1" },
+    method, headers: { Origin: "tauri://localhost", "CF-Connecting-IP": "192.0.2.1", Authorization: bearer },
   });
   const preflight = await worker.fetch(health("OPTIONS"), env);
   assert.equal(preflight.status, 204);
@@ -204,7 +220,7 @@ test("Worker health returns 429 when positive spend or tokens cannot cover the s
     const s = setup(quota);
     const env = { ...s.bindings, LEDGER: { idFromName: (name) => name, get: () => s.ledger } };
     const health = () => worker.fetch(new Request("https://proxy.example/health", {
-      headers: { "CF-Connecting-IP": "192.0.2.1", "X-Ghostwriter-Device": device },
+      headers: { "CF-Connecting-IP": "192.0.2.1", "X-Ghostwriter-Device": device, Authorization: bearer },
     }), env);
     assert.equal((await health()).status, 200);
     assert.equal((await s.ledger.fetch(request("draft", { systemPrompt: "x", userPrompt: "x", maxOutputTokens: 1 }))).status, 200);
@@ -310,4 +326,45 @@ test("individual analysis batches survive multiple daily quota resets", async (t
   today += 86_400_000;
   assert.ok((await buildScopedProfile(samples, generate, saved, checkpoint)).core);
   assert.equal(s.calls.length, 5, "Three batches, one merge and one core; no repeated paid work");
+});
+
+test("drafting and health require a current Google ID token issued to this app", async () => {
+  const s = setup();
+  const other = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey;
+  const rejected = ["", "Bearer nonsense", "Bearer a.b.c",
+    `Bearer ${token({ exp: 1 })}`, `Bearer ${token({ aud: "another-app" })}`, `Bearer ${token({ iss: "https://evil.example" })}`,
+    `Bearer ${token({ email_verified: false })}`, `Bearer ${token({ sub: "" })}`, `Bearer ${token({}, { alg: "none" })}`,
+    `Bearer ${token({}, { kid: "unknown" })}`, `Bearer ${token({}, {}, other)}`];
+  for (const authorization of rejected) {
+    const result = await s.ledger.fetch(request("draft", payload, { Authorization: authorization }));
+    assert.equal(result.status, 401, authorization);
+    assert.equal((await result.json()).code, "auth_error");
+    assert.equal((await s.ledger.fetch(new Request("https://proxy.example/health", { headers: { Authorization: authorization } }))).status, 401);
+  }
+  assert.equal(s.calls.length, 0);
+  assert.equal(s.storage.values.size, 0);
+});
+
+test("daily quotas follow the Google account, not the token or installation", async () => {
+  const s = setup({ GW_DAILY_REQUESTS: "1" });
+  const as = (sub, extra = {}) => s.ledger.fetch(request("draft", payload, { Authorization: `Bearer ${token({ sub, ...extra })}` }));
+  assert.equal((await as("1001")).status, 200);
+  assert.equal((await as("1001", { exp: 3_999_999_999 })).status, 429);
+  assert.equal((await as("1002")).status, 200);
+  assert.doesNotMatch(JSON.stringify([...s.storage.values]), /1001|1002/);
+});
+
+test("a Worker without a Google client ID fails closed", async () => {
+  const s = setup({ GOOGLE_CLIENT_ID: "" });
+  const env = { ...s.bindings, LEDGER: { idFromName: (name) => name, get: () => s.ledger } };
+  assert.equal((await s.ledger.fetch(request())).status, 503);
+  assert.equal((await worker.fetch(new Request("https://proxy.example/health"), env)).status, 503);
+  assert.equal(s.calls.length, 0);
+});
+
+test("unreadable Google signing keys are an outage, never an accepted token", async () => {
+  const storage = new Storage();
+  const ledger = new QuotaLedger({ storage }, { OPENAI_API_KEY: "k", GOOGLE_CLIENT_ID: clientId }, async () => new Response(null, { status: 500 }));
+  assert.equal((await ledger.fetch(request())).status, 502);
+  assert.equal(storage.values.size, 0);
 });
