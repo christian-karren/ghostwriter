@@ -1,12 +1,27 @@
 "use client";
 
 import { generateText } from "./openai";
+import { skipSourceLedCorrections } from "./correctionMemory.mjs";
+import { createConfirmedPreferenceSaver, createCorrectionQueue } from "./correctionQueue.mjs";
 import {
   appendCorrection,
   loadCorrections,
   saveCorrectionsDigest,
 } from "./storage";
-import type { Correction } from "./types";
+import type { Correction, VoiceId, WritingFormat } from "./types";
+
+export { shouldLearnFromEdit } from "./learnFromEdit.mjs";
+
+export const preferenceScopes = {
+  email: { label: "Email", plural: "emails" },
+  tweet: { label: "Tweet", plural: "tweets" },
+  blog: { label: "Blog", plural: "blog posts" },
+} satisfies Record<WritingFormat, { label: string; plural: string }>;
+
+export const saveConfirmedPreference = createConfirmedPreferenceSaver({
+  read: loadCorrections,
+  append: appendCorrection,
+});
 
 const EXTRACT_SYSTEM = `You are analyzing a writer's correction to an AI draft. Your job is to extract concrete, actionable style lessons that a future model can apply when writing for this user.
 
@@ -82,7 +97,8 @@ export async function consolidateDigest(opts: {
   if (corrections.length === 0) return "";
 
   const allLessons = corrections
-    .slice(-25)
+    .filter((c) => !c.format && (c.voiceId ?? "self") === "self")
+    .slice(0, 25)
     .flatMap((c) => c.lessons)
     .filter((l) => l.trim().length > 0);
 
@@ -103,47 +119,49 @@ export async function consolidateDigest(opts: {
   return result.text.trim();
 }
 
-export async function recordCorrection(opts: {
+type RecordCorrectionOptions = {
+  id?: string;
   request: string;
   draft: string;
   rewrite: string;
   note?: string;
+  voiceId?: VoiceId;
+  format?: WritingFormat;
   forceDigestOverwrite?: boolean;
-}): Promise<{ correction: Correction }> {
-  const { request, draft, rewrite, note, forceDigestOverwrite } = opts;
+};
 
-  const lessons = await extractLessons({
-    request,
-    draft,
-    rewrite,
-    note,
-  });
-
-  const correction: Correction = {
-    id: crypto.randomUUID(),
-    createdAt: Date.now(),
-    request: request.trim(),
-    draft: draft.trim(),
-    rewrite: rewrite.trim(),
-    note: note?.trim() ?? "",
-    lessons,
-  };
-
-  await appendCorrection(correction);
-
-  const log = await loadCorrections();
-  const digest = await consolidateDigest({
-    corrections: log.corrections,
-  });
-
-  await saveCorrectionsDigest({
-    markdown: digest,
-    sourceCorrectionIds: log.corrections.map((c) => c.id),
-    force: forceDigestOverwrite || log.digestUserEdited === true,
-  });
-
-  return { correction };
-}
+export const recordCorrection: (opts: RecordCorrectionOptions) =>
+  Promise<{ correction: Correction; digestError?: string }> = skipSourceLedCorrections(createCorrectionQueue({
+  read: loadCorrections,
+  append: appendCorrection,
+  async create(id, { request, draft, rewrite, note, voiceId, format }: RecordCorrectionOptions) {
+    const lessons = await extractLessons({ request, draft, rewrite, note });
+    return {
+      id,
+      createdAt: Date.now(),
+      request: request.trim(),
+      draft: draft.trim(),
+      rewrite: rewrite.trim(),
+      note: note?.trim() ?? "",
+      lessons,
+      voiceId,
+      format,
+    };
+  },
+  async updateDigest({ voiceId, format }, { forceDigestOverwrite }) {
+    if (format || (voiceId && voiceId !== "self")) return;
+    const log = await loadCorrections();
+    if (log.digestUserEdited && !forceDigestOverwrite) return;
+    const unscoped = log.corrections.filter((c) => !c.format && (c.voiceId ?? "self") === "self");
+    const digest = await consolidateDigest({ corrections: unscoped });
+    await saveCorrectionsDigest({
+      markdown: digest,
+      sourceCorrectionIds: unscoped.map((c) => c.id),
+      force: forceDigestOverwrite,
+      machine: true,
+    });
+  },
+}));
 
 function parseLessons(raw: string): string[] {
   const lines = raw.split("\n");

@@ -1,7 +1,6 @@
 "use client";
 
 import type {
-  ArchiveGenerationInput,
   ArchivedGenerationMeta,
   Correction,
   CorrectionsLog,
@@ -14,6 +13,7 @@ import type {
   VoiceProfile,
 } from "../types";
 import { countWords } from "../words";
+import { hasCurrentSources, resolveCorrectionsDigest } from "../correctionMemory.mjs";
 
 /*
  * Web storage backend. localStorage for small JSON state (settings, profile,
@@ -41,7 +41,7 @@ let dbPromise: Promise<IDBDatabase> | null = null;
 
 function openDb(): Promise<IDBDatabase> {
   if (dbPromise) return dbPromise;
-  dbPromise = new Promise((resolve, reject) => {
+  dbPromise = new Promise<IDBDatabase>((resolve, reject) => {
     if (typeof indexedDB === "undefined") {
       reject(new Error("IndexedDB unavailable"));
       return;
@@ -58,6 +58,9 @@ function openDb(): Promise<IDBDatabase> {
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
+  }).catch((error) => {
+    dbPromise = null;
+    throw error;
   });
   return dbPromise;
 }
@@ -177,6 +180,9 @@ export async function readSample(id: string): Promise<Sample> {
 export async function addSample(opts: {
   name: string;
   kind: SampleKind;
+  voiceId?: SampleMeta["voiceId"];
+  format?: SampleMeta["format"];
+  sourceDate?: number;
   bytes: Uint8Array;
   mimeType?: string | null;
   extractedText?: string | null;
@@ -199,6 +205,9 @@ export async function addSample(opts: {
     shortId: short,
     name: opts.name,
     kind: opts.kind,
+    voiceId: opts.voiceId,
+    format: opts.format,
+    sourceDate: opts.sourceDate,
     rawPath: `samples/raw/${slug}-${short}.${ext}`,
     extractedPath: opts.extractedText
       ? `samples/extracted/${slug}-${short}.txt`
@@ -217,7 +226,7 @@ export async function addSample(opts: {
 
 export async function updateSample(
   id: string,
-  patch: { name?: string; text?: string },
+  patch: { name?: string; text?: string; format?: SampleMeta["format"] },
 ): Promise<SampleMeta> {
   const existing = await tx<StoredSample | undefined>(
     STORE_SAMPLES,
@@ -228,6 +237,7 @@ export async function updateSample(
   const nextMeta: SampleMeta = { ...existing.meta };
   let nextContent = existing.content;
   if (typeof patch.name === "string") nextMeta.name = patch.name;
+  if (patch.format) nextMeta.format = patch.format;
   if (typeof patch.text === "string") {
     if (existing.meta.extractedPath) {
       throw new Error(
@@ -262,17 +272,25 @@ export async function loadSettings(): Promise<Settings> {
   return {
     ...DEFAULT_SETTINGS,
     temperature:
-      base && typeof base.temperature === "number"
+      base &&
+      typeof base.temperature === "number" &&
+      Number.isFinite(base.temperature) &&
+      base.temperature >= 0 &&
+      base.temperature <= 1
         ? base.temperature
         : DEFAULT_SETTINGS.temperature,
-    onboardingComplete: base?.onboardingComplete ?? false,
+    onboardingComplete: Boolean(base?.onboardingComplete),
   };
 }
 
 export async function saveSettings(s: Settings): Promise<void> {
+  const temperature =
+    typeof s.temperature === "number" && Number.isFinite(s.temperature)
+      ? Math.min(1, Math.max(0, s.temperature))
+      : DEFAULT_SETTINGS.temperature;
   lsSet(LS_SETTINGS, {
-    temperature: s.temperature,
-    onboardingComplete: s.onboardingComplete,
+    temperature,
+    onboardingComplete: Boolean(s.onboardingComplete),
   });
 }
 
@@ -284,6 +302,7 @@ type StoredProfile = {
     model: string | null;
     generatedAt: number | null;
     sourceSampleIds: string[];
+    sourceSampleFingerprint?: string;
     lastMachineHash: string | null;
   };
 };
@@ -294,6 +313,7 @@ export async function loadProfile(): Promise<VoiceProfile | null> {
   return {
     profile: stored.markdown,
     sampleIds: stored.meta.sourceSampleIds ?? [],
+    sampleFingerprint: stored.meta.sourceSampleFingerprint,
     generatedAt: stored.meta.generatedAt ?? 0,
     model: stored.meta.model ?? "",
     userEdited: false,
@@ -307,13 +327,10 @@ export async function saveProfile(p: VoiceProfile): Promise<void> {
       model: p.model || null,
       generatedAt: p.generatedAt || now(),
       sourceSampleIds: p.sampleIds,
+      sourceSampleFingerprint: p.sampleFingerprint,
       lastMachineHash: await sha256Hex(p.profile),
     },
   });
-}
-
-export async function clearProfile(): Promise<void> {
-  lsRemove(LS_PROFILE);
 }
 
 /* === corrections === */
@@ -324,25 +341,32 @@ type StoredCorrections = {
     markdown: string;
     sourceCorrectionIds: string[];
     generatedAt: number;
+    userEdited?: boolean;
   };
 };
 
 function loadCorrectionsLog(): StoredCorrections {
-  return (
-    lsGet<StoredCorrections>(LS_CORRECTIONS) ?? {
-      events: [],
-      digest: { markdown: "", sourceCorrectionIds: [], generatedAt: 0 },
-    }
-  );
+  const stored = lsGet<Partial<StoredCorrections>>(LS_CORRECTIONS);
+  const events = Array.isArray(stored?.events) ? stored.events : [];
+  const digest =
+    stored?.digest &&
+    typeof stored.digest === "object" &&
+    typeof stored.digest.markdown === "string" &&
+    Array.isArray(stored.digest.sourceCorrectionIds) &&
+    typeof stored.digest.generatedAt === "number"
+      ? stored.digest
+      : { markdown: "", sourceCorrectionIds: [], generatedAt: 0 };
+  return { events, digest };
 }
 
 export async function loadCorrections(): Promise<CorrectionsLog> {
   const store = loadCorrectionsLog();
+  const corrections = [...store.events].sort((a, b) => b.createdAt - a.createdAt);
   return {
-    corrections: [...store.events].sort((a, b) => b.createdAt - a.createdAt),
-    digest: store.digest.markdown,
+    corrections,
+    digest: resolveCorrectionsDigest(corrections, store.digest),
     digestUpdatedAt: store.digest.generatedAt,
-    digestUserEdited: false,
+    digestUserEdited: store.digest.userEdited ?? false,
   };
 }
 
@@ -363,12 +387,19 @@ export async function saveCorrectionsDigest(opts: {
   markdown: string;
   sourceCorrectionIds: string[];
   force?: boolean;
+  machine?: boolean;
 }): Promise<void> {
   const store = loadCorrectionsLog();
+  const userEdited = !!opts.force && !opts.machine;
+  if (store.digest.userEdited && !opts.force) throw new Error("General guidance was edited by hand.");
+  if (!userEdited && !hasCurrentSources(store.events, opts.sourceCorrectionIds)) {
+    throw new Error("The corrections changed before the guidance could be saved.");
+  }
   store.digest = {
     markdown: opts.markdown,
     sourceCorrectionIds: opts.sourceCorrectionIds,
     generatedAt: now(),
+    userEdited,
   };
   lsSet(LS_CORRECTIONS, store);
 }
@@ -387,43 +418,9 @@ type StoredGeneration = {
   createdAt: number;
   request: string;
   source: string | null;
-  systemPrompt: string;
-  draftV1: string;
-  draftV2: string | null;
   finalText: string;
   meta: ArchivedGenerationMeta;
 };
-
-function isoDirname(timestamp: number, request: string): string {
-  const iso = new Date(timestamp)
-    .toISOString()
-    .replace(/[:.]/g, "-")
-    .replace(/-\d{3}Z$/, "Z");
-  const slug = slugify(request || "generation");
-  return `${iso}-${slug}`;
-}
-
-export async function archiveGeneration(
-  input: ArchiveGenerationInput,
-): Promise<string> {
-  const createdAt = now();
-  const id = isoDirname(createdAt, input.request);
-  const stored: StoredGeneration = {
-    id,
-    createdAt,
-    request: input.request,
-    source: input.source ?? null,
-    systemPrompt: input.systemPrompt,
-    draftV1: input.draftV1,
-    draftV2: input.draftV2 ?? null,
-    finalText: input.finalText,
-    meta: input.meta,
-  };
-  await tx<IDBValidKey>(STORE_GENERATIONS, "readwrite", (store) =>
-    store.put(stored),
-  );
-  return id;
-}
 
 export async function listGenerations(): Promise<GenerationSummary[]> {
   const all = await tx<StoredGeneration[]>(
@@ -458,13 +455,31 @@ export async function readGeneration(id: string): Promise<GenerationFull> {
   };
 }
 
-export async function deleteGeneration(id: string): Promise<void> {
-  await tx<undefined>(STORE_GENERATIONS, "readwrite", (store) =>
-    store.delete(id),
-  );
+/* === misc === */
+
+export async function readBackupRecords(): Promise<{ samples: unknown[]; generations: unknown[] }> {
+  const [samples, generations] = await Promise.all([
+    tx<StoredSample[]>(STORE_SAMPLES, "readonly", (store) => store.getAll()),
+    tx<StoredGeneration[]>(STORE_GENERATIONS, "readonly", (store) => store.getAll()),
+  ]);
+  return { samples, generations };
 }
 
-/* === misc === */
+export async function writeBackupRecords({ samples, generations }: { samples: unknown[]; generations: unknown[] }): Promise<void> {
+  const db = await openDb();
+  return new Promise((resolve, reject) => {
+    const transaction = db.transaction([STORE_SAMPLES, STORE_GENERATIONS], "readwrite");
+    transaction.oncomplete = () => resolve();
+    transaction.onabort = () => reject(transaction.error ?? new Error("Could not restore samples and history."));
+    try {
+      for (const sample of samples) transaction.objectStore(STORE_SAMPLES).put(sample);
+      for (const generation of generations) transaction.objectStore(STORE_GENERATIONS).put(generation);
+    } catch (error) {
+      transaction.abort();
+      reject(error);
+    }
+  });
+}
 
 export async function openDataDir(): Promise<void> {
   throw new Error(

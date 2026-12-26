@@ -6,14 +6,12 @@ import {
   useContext,
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ReactNode,
 } from "react";
 
-import { extractVoiceProfile, isProfileStale } from "./profile";
+import { isProfileStale, syncDerivedProfile } from "./profile";
 import {
-  hydrateSamples,
   listGenerations,
   loadCorrections,
   loadProfile,
@@ -24,7 +22,6 @@ import {
 import type {
   CorrectionsLog,
   GenerationSummary,
-  LastDraft,
   SampleMeta,
   Settings,
   VoiceProfile,
@@ -35,18 +32,12 @@ type DataContextValue = {
   settings: Settings;
   profile: VoiceProfile | null;
   corrections: CorrectionsLog;
-  profileSyncing: boolean;
-  profileSyncError: string | null;
   generations: GenerationSummary[];
-  lastDraft: LastDraft | null;
-  setLastDraft: (draft: LastDraft | null) => void;
   refreshSamples: () => Promise<void>;
-  refreshSettings: () => Promise<void>;
   refreshProfile: () => Promise<void>;
+  refreshSettings: () => Promise<void>;
   refreshCorrections: () => Promise<void>;
-  refreshGenerations: () => Promise<void>;
   refreshAll: () => Promise<void>;
-  regenerateProfile: () => Promise<void>;
 };
 
 const DataContext = createContext<DataContextValue | null>(null);
@@ -56,34 +47,28 @@ type Phase =
   | { state: "ready"; value: DataContextValue }
   | { state: "error"; message: string };
 
-const AUTO_EXTRACT_DEBOUNCE_MS = 1500;
-
 export function DataProvider({ children }: { children: ReactNode }) {
   const [samples, setSamples] = useState<SampleMeta[]>([]);
   const [settings, setSettings] = useState<Settings | null>(null);
   const [profile, setProfile] = useState<VoiceProfile | null>(null);
   const [corrections, setCorrections] = useState<CorrectionsLog | null>(null);
   const [generations, setGenerations] = useState<GenerationSummary[]>([]);
-  const [lastDraft, setLastDraft] = useState<LastDraft | null>(null);
-  const [profileSyncing, setProfileSyncing] = useState(false);
-  const [profileSyncError, setProfileSyncError] = useState<string | null>(null);
   const [phase, setPhase] = useState<Phase>({ state: "loading" });
-  const inFlightRef = useRef(false);
 
-  const refreshSamples = useCallback(async () => {
-    setSamples(await loadSamples());
-  }, []);
   const refreshSettings = useCallback(async () => {
     setSettings(await loadSettings());
   }, []);
   const refreshProfile = useCallback(async () => {
     setProfile(await loadProfile());
   }, []);
+  const refreshSamples = useCallback(async () => {
+    const [nextSamples, currentProfile] = await Promise.all([loadSamples(), loadProfile()]);
+    setSamples(nextSamples);
+    if (await syncDerivedProfile(currentProfile, nextSamples, saveProfile)) await refreshProfile();
+    else setProfile(currentProfile);
+  }, [refreshProfile]);
   const refreshCorrections = useCallback(async () => {
     setCorrections(await loadCorrections());
-  }, []);
-  const refreshGenerations = useCallback(async () => {
-    setGenerations(await listGenerations());
   }, []);
 
   const refreshAll = useCallback(async () => {
@@ -96,10 +81,11 @@ export function DataProvider({ children }: { children: ReactNode }) {
     ]);
     setSamples(s);
     setSettings(set);
-    setProfile(p);
+    if (await syncDerivedProfile(p, s, saveProfile)) await refreshProfile();
+    else setProfile(p);
     setCorrections(c);
     setGenerations(g);
-  }, []);
+  }, [refreshProfile]);
 
   useEffect(() => {
     let cancelled = false;
@@ -120,108 +106,32 @@ export function DataProvider({ children }: { children: ReactNode }) {
     };
   }, [refreshAll]);
 
-  // Auto-extract voice profile when samples change.
-  // Skips if: onboarding is incomplete, no samples, profile is up to date, or user hand-edited it.
-  // Debounced so rapid sample uploads only trigger one extraction.
-  useEffect(() => {
-    if (!settings?.onboardingComplete) return;
-    if (samples.length === 0) return;
-    if (profile && !isProfileStale(profile, samples)) return;
-    if (profile?.userEdited) return;
-
-    let cancelled = false;
-    const timer = window.setTimeout(async () => {
-      if (cancelled || inFlightRef.current) return;
-      inFlightRef.current = true;
-      setProfileSyncing(true);
-      setProfileSyncError(null);
-      try {
-        const fullSamples = await hydrateSamples(samples);
-        if (cancelled) return;
-        const next = await extractVoiceProfile({
-          samples: fullSamples,
-        });
-        if (cancelled) return;
-        await saveProfile(next, false);
-        await refreshProfile();
-      } catch (err) {
-        if (cancelled) return;
-        const message = err instanceof Error ? err.message : String(err);
-        setProfileSyncError(message);
-        console.error("Auto-extract profile failed:", err);
-      } finally {
-        inFlightRef.current = false;
-        if (!cancelled) setProfileSyncing(false);
-      }
-    }, AUTO_EXTRACT_DEBOUNCE_MS);
-
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [samples, settings?.onboardingComplete, profile, refreshProfile]);
-
-  const regenerateProfile = useCallback(async () => {
-    if (samples.length === 0) {
-      throw new Error("No samples to analyze. Add at least one writing sample first.");
-    }
-    if (inFlightRef.current) return;
-    inFlightRef.current = true;
-    setProfileSyncing(true);
-    setProfileSyncError(null);
-    try {
-      const fullSamples = await hydrateSamples(samples);
-      const next = await extractVoiceProfile({
-        samples: fullSamples,
-      });
-      await saveProfile(next, false);
-      await refreshProfile();
-    } catch (err) {
-      const message = err instanceof Error ? err.message : String(err);
-      setProfileSyncError(message);
-      throw err;
-    } finally {
-      inFlightRef.current = false;
-      setProfileSyncing(false);
-    }
-  }, [samples, refreshProfile]);
-
   const value = useMemo<DataContextValue | null>(() => {
     if (settings === null || corrections === null) return null;
+    const hasPersonalSources = samples.some((sample) => (sample.voiceId ?? "self") === "self");
     return {
       samples,
       settings,
-      profile,
+      profile: profile?.userEdited || (profile && hasPersonalSources && !isProfileStale(profile, samples)) ? profile : null,
       corrections,
-      profileSyncing,
-      profileSyncError,
       generations,
-      lastDraft,
-      setLastDraft,
       refreshSamples,
-      refreshSettings,
       refreshProfile,
+      refreshSettings,
       refreshCorrections,
-      refreshGenerations,
       refreshAll,
-      regenerateProfile,
     };
   }, [
     samples,
     settings,
     profile,
     corrections,
-    profileSyncing,
-    profileSyncError,
     generations,
-    lastDraft,
     refreshSamples,
-    refreshSettings,
     refreshProfile,
+    refreshSettings,
     refreshCorrections,
-    refreshGenerations,
     refreshAll,
-    regenerateProfile,
   ]);
 
   if (phase.state === "error") {

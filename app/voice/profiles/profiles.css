@@ -1,0 +1,98 @@
+.profiles-page {
+  max-width: 820px;
+  margin-inline: auto;
+  padding: clamp(32px, 6vw, 78px) clamp(18px, 4vw, 44px) 48px;
+  color: var(--ink);
+  font-size: 14px;
+}
+.profiles-heading, .profiles-identity, .profiles-row,
+.profiles-actions, .profiles-preference-header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.profiles-name:hover { text-decoration: underline; text-underline-offset: .2em; }
+.profiles-heading, .profiles-row, .profiles-preference-header { justify-content: space-between; }
+.profiles-heading { margin-bottom: 25px; flex-wrap: wrap; }
+.profiles-actions { flex-wrap: wrap; }
+.profiles-heading h1 {
+  font: 400 clamp(28px, 4vw, 44px)/1.15 var(--font-serif), Georgia, serif;
+  letter-spacing: -.035em;
+  overflow-wrap: anywhere;
+}
+.profiles-heading p { color: var(--muted); margin-top: 6px; }
+.profiles-mark {
+  display: grid;
+  place-items: center;
+  flex: 0 0 42px;
+  width: 42px;
+  height: 42px;
+  border: 1px solid var(--line);
+  border-radius: 9px;
+  background: #fff9;
+  font-size: 12px;
+  text-transform: uppercase;
+  letter-spacing: .05em;
+}
+.profiles-identity { min-width: 0; }
+.profiles-list { margin: 0; padding: 0; list-style: none; border-top: 1px solid var(--line); }
+.profiles-row, .profiles-preference { padding: 13px 0; border-bottom: 1px solid var(--line); }
+.profiles-name, .profiles-source strong { font-weight: 600; overflow-wrap: anywhere; }
+.profiles-meta { display: block; font-size: 12px; line-height: 1.55; color: var(--muted); margin-top: 3px; }
+.profiles-button, .profiles-tabs a, .profiles-formats button {
+  border-radius: 6px;
+  padding: 7px 10px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.profiles-button {
+  flex-shrink: 0;
+  border: 1px solid var(--line-strong);
+  background: #fff7;
+}
+.profiles-button:hover:not(:disabled) { background: #fff; }
+.profiles-button:disabled { opacity: .55; cursor: not-allowed; }
+.profiles-primary, .profiles-primary:hover:not(:disabled) { background: var(--ink); color: #fff; }
+.profiles-quiet { border-color: transparent; background: none; color: var(--muted); }
+.profiles-quiet:hover:not(:disabled) { border-color: var(--line); color: var(--ink); }
+.profiles-tabs, .profiles-formats { display: flex; gap: 4px; flex-wrap: wrap; }
+.profiles-tabs { border-bottom: 1px solid var(--line); padding-bottom: 8px; }
+.profiles-tabs a, .profiles-formats button { color: var(--muted); border: 1px solid transparent; }
+.profiles-tabs a:hover, .profiles-formats button:hover { background: #fff7; }
+.profiles-tabs a[aria-current="page"], .profiles-formats button[aria-pressed="true"] {
+  background: #fffc;
+  border-color: var(--line);
+  color: var(--ink);
+}
+.profiles-section { display: grid; gap: 14px; margin-top: 16px; }
+.profiles-toolbar { display: flex; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.profiles-evidence-toolbar { justify-content: space-between; }
+.profiles-source { display: flex; align-items: center; gap: 13px; text-align: left; flex: 1; min-width: 0; }
+.profiles-source:hover strong, .profiles-evidence-sources button:hover { text-decoration: underline; text-underline-offset: .2em; }
+.profiles-document-icon { color: var(--muted); font-size: 18px; }
+.profiles-editor, .profiles-evidence, .profiles-empty {
+  background: #fff7;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 16px;
+}
+.profiles-editor form { display: grid; gap: 8px; }
+.profiles-editor label, .profiles-evidence summary { font-size: 12px; color: var(--muted); }
+.profiles-evidence summary { cursor: pointer; }
+.profiles-editor form label:not(:first-child) { margin-top: 6px; }
+.profiles-evidence, .profiles-empty { display: grid; gap: 8px; }
+.profiles-empty { margin-bottom: 10px; }
+.profiles-evidence h2, .profiles-empty h2 { font-weight: 600; }
+.profiles-empty p, .profiles-evidence > p:not(.profiles-prose) { color: var(--muted); font-size: 13px; }
+.profiles-evidence .profiles-button { justify-self: start; }
+.profiles-prose { white-space: pre-wrap; overflow-wrap: anywhere; line-height: 1.65; margin-top: 6px; }
+.profiles-evidence-sources { display: grid; gap: 4px; }
+.profiles-traits { display: grid; gap: 4px; padding-left: 18px; list-style: disc; }
+.profiles-evidence-sources button { text-align: left; font-size: 13px; }
+.profiles-preference details { margin-top: 8px; }
+.profiles-error { color: #9b2546; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .profiles-heading, .profiles-row, .profiles-preference-header { gap: 8px; }
+  .profiles-mark { width: 33px; height: 33px; flex-basis: 33px; }
+  .profiles-editor, .profiles-evidence, .profiles-empty { padding: 12px; }
+}

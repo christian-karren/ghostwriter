@@ -12,7 +12,8 @@ import {
   PageHeader,
   SecondaryButton,
 } from "../_components/ui";
-import { consolidateDigest } from "../_lib/corrections";
+import { useStudio } from "../_components/StudioProvider";
+import { consolidateDigest, preferenceScopes } from "../_lib/corrections";
 import {
   clearCorrections,
   deleteCorrection,
@@ -24,29 +25,30 @@ import type { Correction } from "../_lib/types";
 
 export default function CorrectionsPage() {
   const { corrections: log, refreshCorrections } = useData();
+  const { state, learningId, purgeLearningCopy } = useStudio();
   const [status, setStatus] = useState<{
-    state: "idle" | "rebuilding" | "error";
+    state: "idle" | "rebuilding" | "forgetting" | "error";
     message?: string;
   }>({ state: "idle" });
   const [expandedId, setExpandedId] = useState<string | null>(null);
 
   async function handleRebuildDigest() {
-    if (log.corrections.length === 0) {
+    if (!hasGeneralPreferences) {
       setStatus({
         state: "error",
-        message: "No revisions to consolidate.",
+        message: "No general preferences to consolidate.",
       });
       return;
     }
     setStatus({ state: "rebuilding" });
     try {
-      const digest = await consolidateDigest({
-        corrections: log.corrections,
-      });
+      const corrections = log.corrections.filter((c) => !c.format && (c.voiceId ?? "self") === "self");
+      const digest = await consolidateDigest({ corrections });
       await saveCorrectionsDigest({
         markdown: digest,
-        sourceCorrectionIds: log.corrections.map((c) => c.id),
+        sourceCorrectionIds: corrections.map((c) => c.id),
         force: log.digestUserEdited ?? false,
+        machine: true,
       });
       await refreshCorrections();
       setStatus({ state: "idle" });
@@ -59,27 +61,44 @@ export default function CorrectionsPage() {
   }
 
   async function handleDelete(id: string) {
-    if (!confirm("Delete this revision? Future generations will lose this lesson.")) return;
-    await deleteCorrection(id);
-    await refreshCorrections();
-    if (expandedId === id) setExpandedId(null);
+    if (!state || !confirm("Forget this preference? Your draft document will stay unchanged.")) return;
+    await forgetPreferences([id], () => deleteCorrection(id));
   }
 
   async function handleClearAll() {
-    if (!confirm("Clear ALL revisions? The digest will be wiped too. This cannot be undone.")) return;
-    await clearCorrections();
-    await refreshCorrections();
+    if (!state || !confirm("Forget all saved preferences and clear the digest? Your draft documents will stay unchanged.")) return;
+    await forgetPreferences(log.corrections.map((c) => c.id), clearCorrections);
+  }
+
+  async function forgetPreferences(ids: string[], remove: () => Promise<void>) {
+    setStatus({ state: "forgetting" });
+    try {
+      await remove();
+      const purged = (await Promise.all(ids.map(purgeLearningCopy))).every(Boolean);
+      if (expandedId && ids.includes(expandedId)) setExpandedId(null);
+      await refreshCorrections();
+      setStatus({
+        state: purged ? "idle" : "error",
+        message: purged ? "Preferences forgotten and their learning copies removed. Your draft documents are unchanged."
+          : "Preferences forgotten. Retry saving the studio to remove the learning copies from device storage. Your draft documents are unchanged.",
+      });
+    } catch (error) {
+      setStatus({ state: "error", message: error instanceof Error ? error.message : String(error) });
+    }
   }
 
   const hasCorrections = log.corrections.length > 0;
   const hasDigest = log.digest.trim().length > 0;
+  const hasGeneralPreferences = log.corrections.some((c) => !c.format && (c.voiceId ?? "self") === "self");
+  const busy = status.state === "rebuilding" || status.state === "forgetting";
+  const forgetDisabled = !state || !!learningId || busy;
 
   return (
     <div className="pt-14 pb-16 space-y-12">
       <PageHeader
-        eyebrow="Revisions"
-        title="Lessons the model has learned from your rewrites"
-        description="Every time you submit a rewrite on the Generate page, the model extracts concrete lessons about what you want. Those lessons get consolidated into a digest that's injected into every future generation."
+        eyebrow="Voice & memory"
+        title="Saved writing preferences"
+        description="Remember an edited draft’s proposed rule only when you want Ghostwriter to use it again. Confirmed rules apply to your personal voice in the format you chose."
       />
 
       <section className="space-y-3">
@@ -87,9 +106,8 @@ export default function CorrectionsPage() {
           <div className="space-y-1">
             <Eyebrow>Active digest</Eyebrow>
             <p className="text-[13px] text-muted leading-relaxed max-w-prose">
-              This text is injected at the top of every generation&apos;s system
-              prompt, right after the voice profile. The model treats it as explicit
-              instructions about what you want.
+              General guidance is separate from format-specific preferences. You
+              can edit it directly in Voice &amp; memory.
             </p>
           </div>
           {log.digestUpdatedAt > 0 && (
@@ -112,30 +130,24 @@ export default function CorrectionsPage() {
             </p>
           ) : (
             <p className="text-[14px] text-muted leading-relaxed italic">
-              No digest yet. Submit a rewrite on the{" "}
-              <Link
-                href="/voice/generate"
-                className="text-foreground underline underline-offset-4 not-italic"
-              >
-                Generate page
-              </Link>{" "}
-              to seed one.
+              No general guidance yet.
             </p>
           )}
           {hasCorrections && (
             <div className="flex items-center gap-2 pt-1 flex-wrap">
-              <SecondaryButton
+              {hasGeneralPreferences && <SecondaryButton
                 onClick={handleRebuildDigest}
-                disabled={status.state === "rebuilding"}
+                disabled={busy}
               >
                 {status.state === "rebuilding" ? "Rebuilding…" : "Rebuild digest"}
-              </SecondaryButton>
-              <GhostButton onClick={handleClearAll}>Clear all revisions</GhostButton>
+              </SecondaryButton>}
+              <GhostButton disabled={forgetDisabled} onClick={handleClearAll}>Forget all preferences</GhostButton>
             </div>
           )}
           {status.state === "error" && status.message && (
             <Banner tone="error">{status.message}</Banner>
           )}
+          {status.state === "idle" && status.message && <p role="status">{status.message}</p>}
         </Card>
       </section>
 
@@ -145,7 +157,7 @@ export default function CorrectionsPage() {
           <p className="text-[14px] text-foreground/80">
             <span className="font-medium">
               {log.corrections.length}{" "}
-              {log.corrections.length === 1 ? "revision" : "revisions"}
+              {log.corrections.length === 1 ? "saved edit" : "saved edits"}
             </span>
             {log.corrections.length > 0 && (
               <span className="text-muted">
@@ -159,15 +171,14 @@ export default function CorrectionsPage() {
         {!hasCorrections && (
           <Card className="text-center py-10">
             <p className="text-[14px] text-muted">
-              No revisions yet. Head to{" "}
+              No saved preferences yet. Head to{" "}
               <Link
                 href="/voice/generate"
                 className="text-foreground underline underline-offset-4"
               >
                 Generate
               </Link>
-              , draft something, then submit a rewrite to start teaching the model
-              your preferences.
+              , edit a draft, then decide whether to remember the proposed preference in Voice &amp; memory.
             </p>
           </Card>
         )}
@@ -178,6 +189,7 @@ export default function CorrectionsPage() {
               key={c.id}
               correction={c}
               expanded={expandedId === c.id}
+              forgetDisabled={forgetDisabled}
               onToggle={() => setExpandedId(expandedId === c.id ? null : c.id)}
               onDelete={() => handleDelete(c.id)}
             />
@@ -186,8 +198,8 @@ export default function CorrectionsPage() {
 
         {hasCorrections && (
           <Hint>
-            Recent revisions weigh slightly more in the digest. Older ones still
-            count, just less.
+            Format-specific preferences are kept out of the general digest and
+            used only for matching personal drafts.
           </Hint>
         )}
       </section>
@@ -198,11 +210,13 @@ export default function CorrectionsPage() {
 function CorrectionCard({
   correction,
   expanded,
+  forgetDisabled,
   onToggle,
   onDelete,
 }: {
   correction: Correction;
   expanded: boolean;
+  forgetDisabled: boolean;
   onToggle: () => void;
   onDelete: () => void;
 }) {
@@ -218,7 +232,7 @@ function CorrectionCard({
           {shortRequest}
         </h3>
         <span className="font-mono text-[11px] text-muted shrink-0">
-          {formatRelativeTime(correction.createdAt)}
+          {correction.format ? preferenceScopes[correction.format].label : "General"} · {formatRelativeTime(correction.createdAt)}
         </span>
       </div>
       <div>
@@ -242,18 +256,18 @@ function CorrectionCard({
         <div className="space-y-4 pt-2 border-t border-hairline">
           <div className="space-y-1.5">
             <p className="text-[11px] text-muted uppercase tracking-eyebrow">
-              AI draft
+              Before
             </p>
             <p className="text-[13px] text-foreground/75 leading-relaxed whitespace-pre-wrap">
-              {correction.draft}
+              {correction.draft || "Nothing"}
             </p>
           </div>
           <div className="space-y-1.5">
             <p className="text-[11px] text-muted uppercase tracking-eyebrow">
-              Your rewrite
+              After
             </p>
             <p className="text-[13px] text-foreground/90 leading-relaxed whitespace-pre-wrap">
-              {correction.rewrite}
+              {correction.rewrite || "Nothing"}
             </p>
           </div>
           {correction.note && (
@@ -270,13 +284,14 @@ function CorrectionCard({
       )}
       <div className="flex items-center gap-4 pt-1">
         <GhostButton onClick={onToggle}>
-          {expanded ? "Hide draft + rewrite" : "Show draft + rewrite"}
+          {expanded ? "Hide source edit" : "View source edit"}
         </GhostButton>
         <GhostButton
           onClick={onDelete}
+          disabled={forgetDisabled}
           className="!text-red-600 dark:!text-red-400 hover:!text-red-700 dark:hover:!text-red-300"
         >
-          Delete
+          Forget
         </GhostButton>
       </div>
     </Card>

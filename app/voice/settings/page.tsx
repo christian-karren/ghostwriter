@@ -1,9 +1,14 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { invoke } from "@tauri-apps/api/core";
 
 import { isTauriEnv, openDataDir, saveSettings } from "../_lib/storage";
 import { useData } from "../_lib/DataProvider";
+import { useStudio } from "../_components/StudioProvider";
+import { useAccount } from "../_components/AccountGate";
+import { formatBackupFilename } from "../_lib/studioState";
+import { downloadJson, exportFullBackup, importFullBackup } from "../_lib/studioStorage";
 import { hasOpenAIKey, removeOpenAIKey, saveOpenAIKey } from "../_lib/backends/desktopKey";
 import type { Settings } from "../_lib/types";
 import {
@@ -44,7 +49,7 @@ function OpenAIKeySettings() {
   return (
     <div className="space-y-2">
       <p className="text-[12px] text-muted">
-        Ghostwriter sends your request and relevant writing samples to OpenAI. Your API key is stored in macOS Keychain.
+        Stored in macOS Keychain. Overrides Ghostwriter’s drafting service.
       </p>
       <p role="status" className="text-[12px] text-muted">
         {configured === null
@@ -76,10 +81,31 @@ function OpenAIKeySettings() {
 }
 
 export default function SettingsPage() {
-  const { settings, refreshSettings } = useData();
+  const { settings, refreshSettings, refreshAll } = useData();
+  const { saveError: studioSaveError, saveStatus, copyActiveDraft, exportRecovery, reloadStudio } = useStudio();
   const [draft, setDraft] = useState<Settings>(settings);
   const [saved, setSaved] = useState(false);
+  const [saveError, setSaveError] = useState("");
   const [isDesktop, setIsDesktop] = useState(false);
+  const [backupBusy, setBackupBusy] = useState(false);
+  const [backupStatus, setBackupStatus] = useState("");
+  const [backupError, setBackupError] = useState("");
+  const [recoveryStatus, setRecoveryStatus] = useState("");
+  const account = useAccount();
+
+  async function signOut() {
+    try {
+      await invoke("sign_out");
+      window.location.reload();
+    } catch (error) {
+      setSaveError(String(error));
+    }
+  }
+  const backupInput = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    setDraft(settings);
+  }, [settings]);
 
   useEffect(() => {
     setIsDesktop(isTauriEnv());
@@ -88,10 +114,48 @@ export default function SettingsPage() {
   async function update(patch: Partial<Settings>) {
     const next = { ...draft, ...patch };
     setDraft(next);
-    await saveSettings(next);
-    await refreshSettings();
-    setSaved(true);
-    window.setTimeout(() => setSaved(false), 1200);
+    setSaveError("");
+    try {
+      await saveSettings(next);
+      await refreshSettings();
+      setSaved(true);
+      window.setTimeout(() => setSaved(false), 1200);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : "Could not save settings.");
+    }
+  }
+
+  async function backup(file?: File) {
+    if (file && (saveStatus !== "saved" || !window.confirm(
+      "Restore this backup? This replaces your draft library and any other items with matching IDs. Export a backup first if you want to keep your current library.",
+    ))) return;
+    setBackupBusy(true);
+    setBackupStatus("");
+    setBackupError("");
+    try {
+      if (file) {
+        const restored = await importFullBackup(await file.text());
+        setBackupStatus(`Restored ${restored.drafts} drafts, ${restored.samples} samples, and ${restored.corrections} corrections. Voice profile: ${restored.hasProfile ? "restored" : "not in backup"}. Preferences: ${restored.hasSettings ? "restored" : "not in backup"}.`);
+        await Promise.all([refreshAll(), reloadStudio()]);
+      } else {
+        downloadJson(await exportFullBackup(), formatBackupFilename());
+        setBackupStatus("Backup exported.");
+      }
+    } catch (error) {
+      setBackupError(error instanceof Error ? error.message : String(error));
+    } finally {
+      setBackupBusy(false);
+    }
+  }
+
+  async function recover(action: "copy" | "export") {
+    try {
+      if (action === "copy") await copyActiveDraft();
+      else exportRecovery();
+      setRecoveryStatus(action === "copy" ? "Draft copied." : "Recovery copy exported.");
+    } catch (error) {
+      setRecoveryStatus(error instanceof Error ? error.message : String(error));
+    }
   }
 
   return (
@@ -104,14 +168,47 @@ export default function SettingsPage() {
           : "Your writing data lives in this browser’s storage."}
       />
 
+      {studioSaveError && <Card className="space-y-2">
+        <p role="alert" className="text-[12px]">{studioSaveError}</p>
+        <div className="flex flex-wrap gap-2">
+          <SecondaryButton onClick={() => void recover("copy")}>Copy draft</SecondaryButton>
+          <SecondaryButton onClick={() => void recover("export")}>Export recovery</SecondaryButton>
+        </div>
+        {recoveryStatus && <p role="status" className="text-[12px] text-muted">{recoveryStatus}</p>}
+      </Card>}
+
+      {account && <Card className="flex flex-wrap items-center justify-between gap-2">
+        <p className="text-[12px]">{account.email}</p>
+        <SecondaryButton disabled={saveStatus !== "saved"} onClick={() => void signOut()}>Sign out</SecondaryButton>
+      </Card>}
+
       <Card className="space-y-2">
         <h2 className="text-[14px] font-medium tracking-tight2">AI drafting</h2>
-        {isDesktop ? <OpenAIKeySettings /> : (
-          <p className="text-[12px] text-muted">
-            Ghostwriter sends your request and relevant writing samples to OpenAI through its proxy. You do not need an API key.
-          </p>
-        )}
+        <p className="text-[12px] text-muted">Drafting uses Ghostwriter’s service. No API key needed.</p>
+        {isDesktop && <details><summary className="text-[12px] cursor-pointer">Optional OpenAI key</summary><OpenAIKeySettings /></details>}
         {saved && <span className="text-[11.5px] text-accent">Settings saved</span>}
+        {saveError && <p role="alert" className="text-[12px] text-muted">{saveError}</p>}
+      </Card>
+
+      <Card className="space-y-4">
+        <div className="space-y-0.5">
+          <h2 className="text-[14px] font-medium tracking-tight2">Backup and restore</h2>
+          <p className="text-[12px] text-muted">
+            Download a copy of your saved drafts, attachments, samples, voice profile, corrections, preferences, and history.
+            Backups do not include credentials. Restore with the same version of Ghostwriter: desktop or web.
+          </p>
+        </div>
+        <div className="flex flex-wrap gap-2">
+          <SecondaryButton disabled={backupBusy || saveStatus === "saving"} onClick={() => void backup()}>Export backup</SecondaryButton>
+          <SecondaryButton disabled={backupBusy || saveStatus !== "saved"} onClick={() => backupInput.current?.click()}>Restore backup</SecondaryButton>
+          <input ref={backupInput} type="file" accept=".json,application/json" hidden onChange={(event) => {
+            const file = event.currentTarget.files?.[0];
+            event.currentTarget.value = "";
+            if (file) void backup(file);
+          }} />
+        </div>
+        {backupStatus && <p role="status" className="text-[12px] text-muted">{backupStatus}</p>}
+        {backupError && <p role="alert" className="text-[12px]">{backupError}</p>}
       </Card>
 
       <Card className="space-y-4">
@@ -147,13 +244,23 @@ export default function SettingsPage() {
           <div className="space-y-0.5">
             <h2 className="text-[14px] font-medium tracking-tight2">Your data folder</h2>
             <p className="text-[12px] text-muted">
-              Samples, voice profile, revisions, and generation history all live on disk
-              as plain files. Edit them in your favorite editor, run git on the folder,
-              back them up however you want.
+              Drafts and their last-good copies, pending revisions, extracted attachments,
+              samples, your voice profile, corrections, preferences, and generation history
+              live as files in your app data folder. Credentials stay in macOS Keychain
+              and are never exported.
             </p>
           </div>
           <div>
-            <SecondaryButton onClick={openDataDir}>Open data folder</SecondaryButton>
+            <SecondaryButton
+              onClick={() => {
+                setSaveError("");
+                void openDataDir().catch((error) => {
+                  setSaveError(error instanceof Error ? error.message : "Could not open data folder.");
+                });
+              }}
+            >
+              Open data folder
+            </SecondaryButton>
           </div>
         </Card>
       )}
@@ -163,9 +270,9 @@ export default function SettingsPage() {
           <div className="space-y-0.5">
             <h2 className="text-[14px] font-medium tracking-tight2">Want filesystem access?</h2>
             <p className="text-[12px] text-muted">
-              The desktop app keeps your samples, voice profile, revisions, and full
-              draft history as plain files you can edit by hand, run git on, and back
-              up. The web version stores everything in this browser&apos;s storage.
+              The web app keeps drafts, pending revisions, extracted attachments, your
+              voice profile, corrections, and preferences in browser storage, and samples
+              and generation history in IndexedDB. Export a backup before clearing site data.
             </p>
           </div>
           <div>
@@ -174,6 +281,7 @@ export default function SettingsPage() {
                 window.open(
                   "https://github.com/christian-karren/ghostwriter/releases/latest",
                   "_blank",
+                  "noopener,noreferrer",
                 );
               }}
             >

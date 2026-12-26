@@ -16,13 +16,23 @@ pub struct Correction {
     #[serde(default)]
     pub note: String,
     pub lessons: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub voice_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
 }
 
 fn filename_for(c: &Correction) -> String {
     let ts = chrono::DateTime::<chrono::Utc>::from_timestamp_millis(c.created_at)
         .unwrap_or_else(|| chrono::Utc::now())
         .format("%Y-%m-%dT%H-%M-%SZ");
-    let short = c.id.chars().take(8).collect::<String>();
+    let short: String = c
+        .id
+        .chars()
+        .filter(|ch| ch.is_ascii_alphanumeric())
+        .take(8)
+        .collect();
+    let short = if short.is_empty() { "id".to_string() } else { short };
     let slug = slug::slugify(if c.request.is_empty() { "correction" } else { c.request.as_str() });
     let trimmed: String = slug.chars().take(40).collect();
     let trimmed = trimmed.trim_end_matches('-');
@@ -75,12 +85,6 @@ pub async fn list(root: &DataRoot) -> AppResult<Vec<Correction>> {
     Ok(out)
 }
 
-pub async fn read(root: &DataRoot, id: &str) -> AppResult<Correction> {
-    let path = find_path_by_id(root, id).await?;
-    let bytes = tokio::fs::read(&path).await?;
-    Ok(serde_json::from_slice(&bytes)?)
-}
-
 pub async fn append(root: &DataRoot, c: Correction) -> AppResult<Correction> {
     let dir = root.voice_corrections_dir();
     tokio::fs::create_dir_all(&dir).await?;
@@ -92,6 +96,24 @@ pub async fn append(root: &DataRoot, c: Correction) -> AppResult<Correction> {
 
 pub async fn delete(root: &DataRoot, id: &str) -> AppResult<()> {
     let path = find_path_by_id(root, id).await?;
-    tokio::fs::remove_file(&path).await.ok();
+    remove_correction_file(&path).await
+}
+
+async fn remove_correction_file(path: &std::path::Path) -> AppResult<()> {
+    tokio::fs::remove_file(path).await?;
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn correction_deletion_surfaces_filesystem_errors() {
+        let dir = std::env::temp_dir().join(format!("ghostwriter-correction-{}", uuid::Uuid::now_v7()));
+        tokio::fs::create_dir(&dir).await.unwrap();
+        let result = remove_correction_file(&dir).await;
+        tokio::fs::remove_dir(&dir).await.unwrap();
+        assert!(matches!(result, Err(AppError::Io(_))));
+    }
 }

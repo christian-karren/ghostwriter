@@ -1,0 +1,16 @@
+{
+  "name": "ghostwriter-proxy",
+  "main": "worker.mjs",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "durable_objects": { "bindings": [{ "name": "LEDGER", "class_name": "QuotaLedger" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["QuotaLedger"] }],
+  "vars": {
+    "GOOGLE_CLIENT_ID": "",
+    "GW_DAILY_REQUESTS": "10",
+    "GW_DAILY_TOKENS": "100000",
+    "GW_IP_DAILY_REQUESTS": "100",
+    "GW_IP_DAILY_TOKENS": "200000",
+    "GW_MAX_SPEND_USD": "3.50"
+  }
+}

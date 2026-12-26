@@ -45,3 +45,10 @@ next-env.d.ts
 
 # Local OpenAI usage ledger
 /.ghostwriter-usage.json*
+
+# Evaluation data, generated writing, and usage ledgers
+/eval/corpora/
+phase-c-*.generated.json
+phase-d-*.generated.json
+.ghostwriter-enron-usage.json*
+.ghostwriter-m1-usage.json*

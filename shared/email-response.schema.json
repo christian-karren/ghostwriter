@@ -1,0 +1,25 @@
+{
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["body", "salutation", "recipient", "greetingPunctuation", "closing", "sender"],
+  "properties": {
+    "body": { "type": "string" },
+    "salutation": { "$ref": "#/$defs/part" },
+    "recipient": { "$ref": "#/$defs/part" },
+    "greetingPunctuation": { "type": "string", "enum": ["", ",", "!", ":", ".", "—", "–", "-"] },
+    "closing": { "$ref": "#/$defs/part" },
+    "sender": { "$ref": "#/$defs/part" }
+  },
+  "$defs": {
+    "part": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["text", "source", "quote"],
+      "properties": {
+        "text": { "type": "string" },
+        "source": { "type": "string", "enum": ["request", "context", "profile", "default", "none"] },
+        "quote": { "type": "string" }
+      }
+    }
+  }
+}
